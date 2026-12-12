@@ -85,6 +85,7 @@ def test_values_with_pytorch():
         import torch
     except ImportError:
         print("torch not installed")
+        return
     x1_t = torch.tensor(2.0, requires_grad=True, dtype=torch.double)
     w1_t = torch.tensor(-3.0, requires_grad=True, dtype=torch.double)
     x2_t = torch.tensor(0.0, requires_grad=True, dtype=torch.double)
@@ -101,6 +102,7 @@ def test_values_with_pytorch():
         "w2": w2_t.grad.item(),
         "b": b_t.grad.item(),
     }
+    print(got_t.items())
     micro = test_neuron_gradients()
     for k in micro:
         assert math.isclose(got_t[k], micro[k], rel_tol=1e-6, abs_tol=1e-9), (

@@ -1,5 +1,6 @@
 import math
 import random
+import matplotlib.pyplot as plt
 from value import Value
 from nn import MLP
 
@@ -102,7 +103,6 @@ def test_values_with_pytorch():
         "w2": w2_t.grad.item(),
         "b": b_t.grad.item(),
     }
-    print(got_t.items())
     micro = test_neuron_gradients()
     for k in micro:
         assert math.isclose(got_t[k], micro[k], rel_tol=1e-6, abs_tol=1e-9), (
@@ -128,10 +128,17 @@ def test_training_reduces_loss():
 
         for p in model.parameters():
             p.data += -0.05 * p.grad
-        losses.append(loss)
-    assert losses[-1].data < losses[0].data
+        losses.append(loss.data)
+    assert losses[-1] < losses[0]
     assert len(model.parameters()) == params_len
+    return losses
+    # y = [loss.data for loss in losses]
 
+    # plt.plot(y, label="Micrograd")
+    # plt.xlabel("Epoch")
+    # plt.ylabel("Loss")
+    # plt.legend()
+    # plt.show()
 
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_")]

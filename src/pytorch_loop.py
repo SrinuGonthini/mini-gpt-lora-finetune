@@ -87,6 +87,16 @@ for epoch in range(20):
 print(f"first loss: {mini_batch_losses[0]}, last loss: {mini_batch_losses[-1]}")
 assert mini_batch_losses[-1] < mini_batch_losses[0]
 
+plt.plot(full_batch_losses, linestyle="solid", label="PyTorch_full_batch")
+plt.plot(mini_batch_losses, linestyle="dashdot", label="PyTorch_mini_batch")
+plt.plot(test_training_reduces_loss(), linestyle="dashed", label="Micrograd")
+plt.title("Training Loss: micrograd vs PyTorch")
+plt.xlabel("Epoch")
+plt.ylabel("Loss (sum of squared errors)")
+plt.legend()
+plt.savefig(FIG / "01_loss_comparison.png", dpi=150)
+plt.show()
+
 # PART D: Evaluation mode
 
 with torch.no_grad():
@@ -95,13 +105,6 @@ with torch.no_grad():
 
 
 for pred_1, pred_2, target in zip(y_pred_1, y_pred_2, ys):
-    print(f"pred_full: {pred_1.item():.4f}, pred_mini: {pred_2.item():.4f} target: {target.item()}")
-
-plt.plot(full_batch_losses, label="Pytorch_full_batch")
-plt.plot(mini_batch_losses, label="Pytorch_mini_batch")
-plt.plot(test_training_reduces_loss(), label="Micrograd")
-plt.xlabel("Epoch")
-plt.ylabel("Loss")
-plt.legend()
-plt.savefig(FIG / "01_loss_comparison.png", dpi=150)
-plt.show()
+    print(
+        f"pred_full: {pred_1.item():.4f}, pred_mini: {pred_2.item():.4f} target: {target.item()}"
+    )

@@ -2,7 +2,7 @@ import math
 import random
 import matplotlib.pyplot as plt
 from value import Value
-from nn import MLP
+from mlp import MLP
 
 
 def test_neuron_gradients():

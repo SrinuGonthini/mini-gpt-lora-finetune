@@ -3,8 +3,6 @@ import torch
 import matplotlib.pyplot as plt
 import pandas as pd
 import numpy as np
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     recall_score,
@@ -15,60 +13,19 @@ from sklearn.metrics import (
     precision_recall_curve,
 )
 from torch import nn
+from data import load_split
 from torch.utils.data import DataLoader, TensorDataset
 
 ROOT = Path(__file__).resolve().parents[1]
 FIG = ROOT / "reports/figures"
 FIG.mkdir(parents=True, exist_ok=True)
 
-CSV_PATH = ROOT / "data/loans_clean.csv"  # cleaned file from the loan-default project
-
 SEED = 42
-TARGET = "Default"
 EPOCHS = 20
 torch.manual_seed(SEED)
 
-df = pd.read_csv(CSV_PATH)
-# Row-wise features use only information known when the loan is issued, and each row is
-# computed from itself alone, so creating them before the split does not leak anything.
-df["LoanToIncome"] = df["LoanAmount"] / df["Income"]
-df["AnnualInterestCost"] = df["LoanAmount"] * df["InterestRate"] / 100 / df["Income"]
 
-base_rate = df[TARGET].mean()
-print(df.shape)
-print(df["Default"].value_counts(normalize=True))
-print(
-    f"Default rate: {base_rate:.3f} | accuracy of always predicting 'no default': {1 - base_rate:.3f}"
-)
-
-X = pd.get_dummies(df.drop(columns=[TARGET]), drop_first=True).astype("float32")
-y = df[TARGET].astype("float32")
-
-
-X_train, X_tmp, y_train, y_tmp = train_test_split(
-    X, y, test_size=0.30, stratify=y, random_state=SEED
-)
-X_val, X_test, y_val, y_test = train_test_split(
-    X_tmp, y_tmp, test_size=0.50, stratify=y_tmp, random_state=SEED
-)
-
-# Fit the scaler on TRAIN only, then apply it to val and test. Fitting on all rows would let
-# validation/test statistics (their mean and std) influence the training features: that is data
-# leakage, and it makes the final evaluation look better than real-world performance.
-# (Leakage is not the same thing as overfitting, which is a model memorising its training data.)
-
-scaler = StandardScaler()
-scaler.fit(X_train)
-
-X_train_s = scaler.transform(X_train)
-X_val_s = scaler.transform(X_val)
-X_test_s = scaler.transform(X_test)
-
-assert abs(X_train_s.mean()) < 1e-4, "train features should be centred"
-assert not abs(X_val_s.mean()) < 1e-12, (
-    "value must not be exactly centred: scaler saw only train"
-)
-assert not pd.DataFrame(X_train).isna().any().any()
+X_train_s, X_test_s, X_val_s, y_train, y_val, y_test = load_split()
 
 
 def to_loader(features, labels, batch_size, shuffle):
@@ -82,7 +39,7 @@ train_loader = to_loader(X_train_s, y_train, 64, True)
 val_loader = to_loader(X_val_s, y_val, 256, False)
 test_loader = to_loader(X_test_s, y_test, 256, False)
 
-n_features = X_train.shape[1]
+n_features = X_train_s.shape[1]
 
 
 class Classifier(nn.Module):
@@ -150,7 +107,7 @@ plt.title("Tabular classification: train vs validation loss")
 plt.xlabel("Epoch")
 plt.ylabel("Loss")
 plt.legend()
-plt.savefig(FIG / "02_tabular_results.png", dpi=150)
+plt.savefig(FIG / "02_tabular_loss.png", dpi=150)
 plt.show()
 
 # A constant gap between train and validation loss is normal. Overfitting shows up as a gap that
@@ -207,7 +164,4 @@ lr_row = report(
 
 results = pd.DataFrame([nn_row, lr_row]).set_index("model").round(4)
 print(results)
-print(
-    f"Reference points: default rate {base_rate:.3f} (PR-AUC of random guessing), ROC-AUC of random guessing 0.5"
-)
 results.to_csv(ROOT / "reports" / "01_tabular_results.csv")

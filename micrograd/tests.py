@@ -1,6 +1,5 @@
 import math
 import random
-import matplotlib.pyplot as plt
 from value import Value
 from mlp import MLP
 
@@ -132,13 +131,7 @@ def test_training_reduces_loss():
     assert losses[-1] < losses[0]
     assert len(model.parameters()) == params_len
     return losses
-    # y = [loss.data for loss in losses]
 
-    # plt.plot(y, label="Micrograd")
-    # plt.xlabel("Epoch")
-    # plt.ylabel("Loss")
-    # plt.legend()
-    # plt.show()
 
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_")]

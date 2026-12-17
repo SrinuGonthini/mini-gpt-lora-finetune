@@ -183,5 +183,3 @@ ci_pr = bootstrap_ci(y_test, p_mlp, p_lr,average_precision_score)
 print(f"ROC_AUC diff (MLP-LR) 95% CI:[{ci_roc[0]:.4f},{ci_roc[1]:.4f}]") 
 print(f"PR_AUC diff (MLP-LR) 95% CI:[{ci_pr[0]:.4f},{ci_pr[1]:.4f}]") 
 
-# from yestersday curves we get flat from epoch 3 and there is no overfitting 
-# pos_weight model is won with difference of 

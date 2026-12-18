@@ -1,7 +1,6 @@
 from pathlib import Path
 import torch
 import math
-import matplotlib.pyplot as plt
 import torch.nn.functional as F
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,7 +40,7 @@ for i in range(5):
     while True:
         p = P[ix]
         ix = torch.multinomial(p, num_samples=1, replacement=True, generator=g).item()
-        out.append(iots[ix])
+        out.append(itos[ix])
         if ix == 0:
             break
     print("".join(out))

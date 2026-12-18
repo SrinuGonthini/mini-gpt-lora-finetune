@@ -1,5 +1,6 @@
 from pathlib import Path
 import torch
+import math
 import matplotlib.pyplot as plt
 import torch.nn.functional as F
 
@@ -11,15 +12,23 @@ chars = sorted(set("".join(words)))
 N = torch.zeros([27, 27], dtype=torch.int32)
 stoi = {s: i + 1 for i, s in enumerate(chars)}
 stoi["."] = 0
+itos = {i: s for s, i in stoi.items()}
 
-iots = {i: s for s, i in stoi.items()}
+assert len(stoi) == len(itos) == 27
+
+xs, ys = [], []
 
 for w in words:
     chs = ["."] + list(w) + ["."]
     for ch1, ch2 in zip(chs, chs[1:]):
-        ix1 = stoi[ch1]
-        ix2 = stoi[ch2]
-        N[ix1, ix2] += 1
+        xs.append(stoi[ch1])
+        ys.append(stoi[ch2])
+        N[stoi[ch1], stoi[ch2]] += 1
+
+xs = torch.tensor(xs)
+ys = torch.tensor(ys)
+
+assert N.sum().item() == len(xs)
 
 # PART B: Probabilities, Sampling
 P = (N + 1).float()
@@ -39,47 +48,40 @@ for i in range(5):
 
 # PART C: Quality: negative log likelihood
 
-likelihood = 0.0
+log_likelihood = 0.0
 n = 0
-for w in words:
+for w in words[:3]:
     chs = ["."] + list(w) + ["."]
     for ch1, ch2 in zip(chs, chs[1:]):
         ix1 = stoi[ch1]
         ix2 = stoi[ch2]
         probs = P[ix1, ix2]
         logprobs = torch.log(probs)
-        likelihood += logprobs
+        log_likelihood += logprobs
         n += 1
         print(f"{ch1}{ch2}: {probs:.4f} : {logprobs:.4f}")
-print(f"{likelihood=}")
-nll = -likelihood
-print(f"{nll=}")
-print(nll / n)
+print(f"{log_likelihood=}")
+nll = -log_likelihood
+uniform_nll = math.log(27)
+nll_counting = nll / n
+assert nll_counting < uniform_nll
 
 # PART D: Same model as Neural Networks
 
-xs, ys = [], []
-
-for w in words:
-    chs = ["."] + list(w) + ["."]
-    for ch1, ch2 in zip(chs, chs[1:]):
-        ix1 = stoi[ch1]
-        ix2 = stoi[ch2]
-        xs.append(ix1)
-        ys.append(ix2)
-
-xs = torch.tensor(xs)
-ys = torch.tensor(ys)
-
-
+xenc = F.one_hot(xs, num_classes=27).float()
 W = torch.randn(27, 27, generator=g, requires_grad=True)
-for i in range(50):
-    xenc = F.one_hot(xs, num_classes=27).float()
+
+for i in range(200):
     logits = xenc @ W
     counts = logits.exp()
     probs = counts / counts.sum(1, keepdim=True)
-    loss = -probs[torch.arange(len(xs)), ys].log().mean() + 0.01 * (W**2).mean()
-    print(loss)
+    data_loss = -probs[torch.arange(len(xs)), ys].log().mean()
+    loss = data_loss + 0.01 * (W**2).mean()
+    print(loss.item())
     W.grad = None
     loss.backward()
     W.data += -50 * W.grad
+
+print(f"neural NLL : {data_loss.item():.4f} vs nll_counting: {nll_counting}")
+
+assert abs(data_loss.item() - nll_counting) < 0.1

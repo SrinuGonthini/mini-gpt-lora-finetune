@@ -57,14 +57,14 @@ random.shuffle(shuffled)
 n1 = int(0.8 * len(words))
 n2 = int(0.9 * len(words))
 
-Xtr, Ytr = build_blocks(words[:n1])
-Xdev, Ydev = build_blocks(words[n1:n2])
-Xte, Yte = build_blocks(words[n2:])
+Xtr, Ytr = build_blocks(shuffled[:n1])
+Xdev, Ydev = build_blocks(shuffled[n1:n2])
+Xte, Yte = build_blocks(shuffled[n2:])
 
 
 def init_params():
 
-    C = torch.randn(27, 10)
+    C = torch.randn(27, 10, generator=g)
     # F.one_hot(torch.tensor(X), num_classes=27).float() @ C)
     w1 = torch.randn(30, 200, generator=g)
     b1 = torch.randn(200, generator=g)
@@ -151,7 +151,7 @@ for step in range(STEPS):
         eval_steps.append(step)
         train_curve.append(spilt_loss(params, Xtr, Ytr))
         dev_curve.append(spilt_loss(params, Xdev, Ydev))
-        if step % 10000 or step == STEPS - 1:
+        if step % 10000 == 0 or step == STEPS - 1:
             print(
                 f"step: {step:6d}, train {train_curve[-1]:.4f}, dev {dev_curve[-1]:.4f}"
             )
@@ -168,7 +168,7 @@ print(
     f"uniform: {math.log(27):.4f} | biagram_d: {bigram_d:.4f} | train: {train_loss:.4f} | dev: {dev_loss:.4f}"
 )
 test_loss = spilt_loss(params, Xte, Yte)
-print(f"test: {test_loss}")
+print(f"test: {test_loss:.4f}")
 
 plt.figure()
 plt.plot(eval_steps, train_curve, label="train_loss")

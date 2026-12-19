@@ -22,10 +22,12 @@ for w in words:
     for ch1, ch2 in zip(chs, chs[1:]):
         xs.append(stoi[ch1])
         ys.append(stoi[ch2])
-        N[stoi[ch1], stoi[ch2]] += 1
+
 
 xs = torch.tensor(xs)
 ys = torch.tensor(ys)
+
+N = torch.bincount(xs * 27 + ys, minlength=(27 * 27)).view(27, 27)
 
 assert N.sum().item() == len(xs)
 
@@ -60,7 +62,7 @@ for w in words[:3]:
         n += 1
         print(f"{ch1}{ch2}: {probs:.4f} : {logprobs:.4f}")
 print(f"{log_likelihood=}")
-nll = -log_likelihood
+nll = -log_likelihood.item()
 uniform_nll = math.log(27)
 nll_counting = nll / n
 assert nll_counting < uniform_nll
@@ -81,6 +83,7 @@ for i in range(200):
     loss.backward()
     W.data += -50 * W.grad
 
-print(f"neural NLL : {data_loss.item():.4f} vs nll_counting: {nll_counting}")
+nll_counts = -P[xs,ys].log().mean().item()
+print(f"neural NLL : {data_loss.item():.4f} vs nll_counting: {nll_counts:.4f}")
 
-assert abs(data_loss.item() - nll_counting) < 0.1
+assert abs(data_loss.item() - nll_counts) < 0.1

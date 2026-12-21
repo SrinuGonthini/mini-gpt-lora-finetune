@@ -1,45 +1,76 @@
 # mini-gpt-lora-finetune
 
-A learning project in two parts: build a small GPT language model from scratch in PyTorch, then fine-tune an open pretrained model with LoRA on a custom question-answer dataset. The work starts from first principles, with a hand-written autograd engine, so every later step (training loops, attention, LoRA) rests on a clear understanding of backpropagation.
+Builds a small GPT language model from scratch in PyTorch, then fine-tunes an open pretrained model with LoRA on a custom question-answer dataset. The project is built bottom-up: a hand-written autograd engine, PyTorch training loops, a carefully evaluated tabular classifier, character-level language models, a byte-level BPE tokenizer and, next, attention and the transformer block.
 
 ## Status
+In progress (phase 3 of 4). The autograd engine, training loops, tabular classifier, bigram and MLP language models and BPE tokenizer are built and tested. The causal self-attention head is being built; the Mini-GPT and the LoRA fine-tune are planned.
 
-| Phase | What | Target dates | State |
-|---|---|---|---|
-| 1 | Autograd engine (micrograd) + MLP | Dec 10-12 | Done |
-| 2 | PyTorch classifier, training loops, language-model basics | Dec 14-18 | Planned |
-| 3 | Attention and Mini-GPT from scratch | Dec 19-23 | Planned |
-| 4 | LoRA fine-tune + evaluation | Dec 24-30 | Planned |
+## Next steps
+Finish and test the attention head, add multi-head attention and the transformer block, train the Mini-GPT, then fine-tune an open model with LoRA on a 200-500 example question-answer dataset and evaluate it. Evaluate the tokenizer on held-out text and try a larger vocabulary.
 
-## Repository layout
+## At a glance
+| | |
+|---|---|
+| Goal | A small GPT trained from scratch, then a LoRA fine-tune of an open model on question-answer data |
+| Built so far | Autograd engine, MLP, PyTorch loops, loan-default classifier, bigram and MLP character models, BPE tokenizer |
+| Autograd check | 7 automated tests pass; gradients match hand derivation and PyTorch to floating-point precision |
+| Key finding (tabular) | A PyTorch MLP did not beat logistic regression on 255,347 loans (test ROC-AUC 0.761 against 0.766); train and validation loss differed by only about 0.002, so dropout and weight decay had nothing to fix |
+| Language models (names) | Dev loss falls from 3.30 (uniform guessing) to 2.45 (bigram) to 2.20 (MLP with learned embeddings); test loss 2.19 |
+| Evaluation habits | Splits before scaling, thresholds and early stopping chosen on validation data, test set used once, a baseline in every comparison |
+| Next | Single attention head, multi-head attention, transformer block, Mini-GPT, LoRA |
 
+## Architecture
+```mermaid
+flowchart TD
+    T[Text data] --> BPE[Byte-level BPE tokenizer]
+    BPE --> EMB[Token embeddings]
+    EMB --> ATT[Causal self-attention head]
+    ATT --> BLK[Transformer blocks]
+    BLK --> GPT[Mini-GPT trained from scratch]
+    GPT --> LORA[LoRA fine-tune of an open model]
+    AG[Autograd engine and training loops] -.->|backpropagation, optimisation, evaluation| GPT
+    classDef done fill:#d4edda,stroke:#2e7d32
+    classDef wip fill:#fff3cd,stroke:#b8860b
+    classDef todo fill:#f1f1f1,stroke:#999,stroke-dasharray: 4 3
+    class BPE,EMB,AG done
+    class ATT wip
+    class BLK,GPT,LORA todo
 ```
-micrograd/
-  value.py   # Value class: scalar autograd engine
-  nn.py      # Neuron, Layer, MLP built on Value
-  tests.py   # 7 tests: gradients, accumulation, stability, PyTorch cross-check, training
-```
+Green is built, yellow is in progress, dashed grey is planned.
 
-## Phase 1: Autograd engine
+## Tech stack
+Python, PyTorch, NumPy, pandas, scikit-learn, matplotlib. Planned: Hugging Face Transformers and PEFT.
 
-**What I built**
-- `value.py` defines a `Value` object that stores a number, its gradient, and the operations that produced it. It supports `+`, `-`, `*`, `/`, `**`, `exp` and `tanh`, including reflected forms such as `10 - x` and `8 / x`.
-- `backward()` orders the computation graph with a topological sort, then applies the chain rule from the output back to every input.
-- `nn.py` builds `Neuron`, `Layer` and `MLP` on top of `Value`.
-- The training loop follows five steps: forward pass, loss computation, zero the gradients, backward pass, weight update.
+## Project plan
+- [x] Tensors, autograd and gradient descent basics
+- [x] Autograd engine (micrograd) with `Neuron`, `Layer` and `MLP` 
+- [x] Test suite: gradients against hand derivation and PyTorch 
+- [x] PyTorch training loop, full-batch against mini-batch 
+- [x] Tabular classifier with train/validation/test splits and a scikit-learn baseline 
+- [x] Dropout, weight decay, class weighting, early stopping and a bootstrap comparison 
+- [x] Bigram language model, counting and neural
+- [x] MLP character model with learned embeddings 
+- [x] Byte-level BPE tokenizer (trained on a 166 KB text, held-out evaluation planned)
+- [ ] Seed-to-seed check of the class-weighting result
+- [ ] Single causal attention head 
+- [ ] Multi-head attention and transformer block 
+- [ ] Mini-GPT trained from scratch 
+- [ ] LoRA fine-tune, evaluation, blog post and demo
 
-**How to run**
 
-```bash
-pip install torch        # needed only for the PyTorch cross-check test
-python micrograd/tests.py
-```
+## Datasets
+- **Loan default** (tabular classifier): 255,347 loans with 16 features, the target `Default` and 11.6% defaults. It is the cleaned version of the [Loan Default dataset on Kaggle](https://www.kaggle.com/datasets/nikhil1e9/loan-default) used in my Loan Default Prediction API project. Save it as `data/loans_clean.csv`.
+- **Names** (bigram and MLP language models): the list of names from [karpathy/makemore](https://github.com/karpathy/makemore). Save it as `data/names.txt`.
+- **Tokenizer text**: an English text file saved as `data/text-tokenizer.txt`. The current text has 163,366 characters (169,965 bytes, about 166 KB).
 
-All seven tests print `passed`. If PyTorch is not installed, the cross-check test is skipped.
+The `data/` folder is not committed to Git.
 
-**Results**
+## Results
 
-Gradients for the neuron `o = tanh(x1*w1 + x2*w2 + b)` with `x1 = 2, w1 = -3, x2 = 0, w2 = 1, b = 6.8813735870195432`:
+### 1. Autograd engine (micrograd)
+`micrograd/value.py` defines a `Value` that stores a number, its gradient and the operation that produced it. It supports `+`, `-`, `*`, `/`, `**`, `exp` and `tanh`, including reflected forms such as `10 - x`. `backward()` orders the graph with a topological sort and applies the chain rule from the output to every input. `micrograd/mlp.py` builds `Neuron`, `Layer` and `MLP` on top.
+
+Gradients for `o = tanh(x1*w1 + x2*w2 + b)` with `x1 = 2, w1 = -3, x2 = 0, w2 = 1, b = 6.8813735870195432`:
 
 | Value | My engine | PyTorch | Hand-derived |
 |---|---|---|---|
@@ -50,22 +81,175 @@ Gradients for the neuron `o = tanh(x1*w1 + x2*w2 + b)` with `x1 = 2, w1 = -3, x2
 | dw2 | 0.0 | 0.0 | 0.0 |
 | db | 0.5 | 0.4999999999999999 | 0.5 |
 
-The three columns agree to within floating-point rounding.
+- **The three columns agree to rounding error, and all seven tests pass.** They cover the neuron gradients, `tanh` built from `exp` against the `tanh` method, a numerically stable `tanh`, reflected operations, a node used twice (`a*a + a`), the PyTorch cross-check and a training run.
+- **An `MLP(3, [4, 4, 1])` with 41 parameters** trained on 4 examples (learning rate 0.05, seed 42) took the loss from 5.23 to 0.09 in 20 steps.
+- **Two bugs the tests caught:** `=` instead of `+=` in a backward function gives the wrong gradient for any node used twice (`a + a` gives 1 instead of 2), and computing `tanh` from `exp` overflows for large inputs.
 
-Training an `MLP(3, [4, 4, 1])` (41 parameters) on 4 examples with learning rate 0.05 and random seed 42: the loss fell from 5.23 to 0.09 over 20 steps.
+### 2. The same problem in PyTorch
+The 4-example problem was re-trained with the same 3-4-4-1 `tanh` network, the same sum-of-squares loss and learning rate 0.05, once full-batch and once with mini-batches of 2.
 
-**What I learned**
-- **The chain rule drives the backward pass.** The forward pass only computes values. The backward pass multiplies each node's local derivative by the gradient arriving from above, moving from the output back to the inputs.
-- **Gradients must accumulate with `+=`, not `=`.** If a value is used more than once, each path contributes to its gradient. For `a + a` the correct gradient is 2, but using `=` gives 1 because the second path overwrites the first.
-- **Gradients must be zeroed before each backward pass.** Otherwise stale gradients from the previous step are added in.
-- **Numerical stability matters.** Computing `tanh` from `exp` overflows for large inputs, so the engine uses `math.tanh`.
+![Loss comparison: micrograd against PyTorch](reports/figures/01_loss_comparison.png)
 
-## Tech stack
+- **All three runs converge to a loss between 0.07 and 0.09** (PyTorch full-batch 0.069, mini-batch 0.081). They start at different points (3.7, 4.8 and 5.2) because PyTorch and micrograd initialise weights differently.
+- **The mini-batch run is noisier and rises slightly in the first epoch**, because each update sees only half the data and one step can briefly worsen the other half.
+- **Both PyTorch models get every sign right:**
 
-Python and PyTorch. Planned: Hugging Face Transformers and PEFT (for the LoRA phase).
+| Target | Full-batch prediction | Mini-batch prediction |
+|---|---|---|
+| 1.0 | 0.9155 | 0.8621 |
+| -1.0 | -0.8985 | -0.9316 |
+| -1.0 | -0.8485 | -0.8278 |
+| 1.0 | 0.8489 | 0.8520 |
+
+- **A shape bug is worth remembering:** a target of shape `(4,)` against predictions of shape `(4, 1)` broadcast silently into a `(4, 4)` loss and trained the wrong thing.
+
+### 3. Loan-default classifier
+The data has 255,347 rows, 16 features plus 2 engineered ones (`LoanToIncome` and `AnnualInterestCost`, both computed from feature columns only). The split is stratified 70/15/15 (178,742 / 38,302 / 38,303 rows). The scaler is fitted on the training rows only. The MLP has two hidden layers (32 and 16 units), outputs raw logits and trains with `BCEWithLogitsLoss` and Adam. The decision threshold is the best F1 on the validation set and is applied to the test set once. A scikit-learn logistic regression uses the same split, features, scaler and threshold rule.
+
+![Train and validation loss](reports/figures/02_tabular_loss.png)
+
+- **The data is imbalanced.** 11.6% of loans default, so always predicting "no default" already scores 88.4% accuracy. Validation accuracy reached only 88.6%, so models are judged on precision, recall, F1, ROC-AUC and PR-AUC.
+- **There is no overfitting.** Train loss ended at 0.3105 and validation loss stayed flat at about 0.312 from the second epoch, a gap of about 0.002. The model extracts what these features allow almost immediately.
+
+Test results of the first 20-epoch run (no early stopping):
+
+| Model | Threshold | Precision | Recall | F1 | ROC-AUC | PR-AUC |
+|---|---|---|---|---|---|---|
+| PyTorch MLP | 0.1973 | 0.2996 | 0.5081 | 0.3769 | 0.7611 | 0.3285 |
+| Logistic regression | 0.1716 | 0.2972 | 0.5355 | 0.3822 | 0.7660 | 0.3395 |
+
+- **The two models are close, and logistic regression is slightly ahead.** Random guessing gives a PR-AUC of 0.116 and a ROC-AUC of 0.5. At these thresholds about 30% of flagged loans truly default, roughly 2.6 times the base rate.
+- **Recall is not compared directly** because the thresholds differ; ROC-AUC and PR-AUC do not depend on the threshold.
+- The numbers differ slightly from the Loan Default Prediction API project because this project uses a different split.
+
+### 4. Regularization and early stopping
+Four configurations were trained with early stopping (patience 5, best weights restored) and compared on **validation** PR-AUC:
+
+| Config | Best epoch | Stopped at | Val ROC-AUC | Val PR-AUC |
+|---|---|---|---|---|
+| Baseline | 2 | 7 | 0.7561 | 0.3271 |
+| Dropout 0.3 | 6 | 11 | 0.7575 | 0.3238 |
+| Weight decay 1e-4 | 2 | 7 | 0.7560 | 0.3278 |
+| Class weighting (`pos_weight`) | 0 | 5 | 0.7577 | 0.3311 |
+
+- **Nothing helps much.** All four are within 0.0073 PR-AUC. Dropout and weight decay do not improve on the baseline, which fits the absence of overfitting.
+- **`pos_weight` scored highest, by +0.0040, but its best epoch was 0.** Each default counts about 7.6 times in its loss, so its loss values are on a different scale and configurations are compared on PR-AUC and ROC-AUC, not on loss. Whether the lead is larger than seed-to-seed noise has not been tested yet.
+- **Test comparison.** A 95% bootstrap interval (1,000 resamples) for the difference between the early-stopped, class-weighted MLP and logistic regression on the test set:
+
+| Metric | 95% interval for MLP minus logistic regression |
+|---|---|
+| ROC-AUC | [-0.0039, -0.0016] |
+| PR-AUC | [-0.0045, -0.0002] |
+
+- **Logistic regression is slightly but consistently better.** Both intervals lie below zero, but the gap is only 0.002 to 0.004 AUC: detectable, yet practically negligible. A simple model matches the neural network, so it is the better choice here. The interval covers test-sampling noise only, not the randomness of training.
+
+### 5. Character-level language models
+Both models are trained on the names list with `.` marking the start and end of each name, and scored by average negative log likelihood (NLL, lower is better). Guessing uniformly among the 27 symbols gives ln 27 = 3.2958.
+
+**Bigram model.** Counts of how often each character follows another, with add-one smoothing, give next-character probabilities. The same model is then trained as a neural network (one-hot input, one 27x27 weight matrix, softmax, 200 steps of gradient descent) and ends up at nearly the same loss.
+
+| Model | Average NLL (all bigrams) |
+|---|---|
+| Uniform guessing, ln 27 | 3.2958 |
+| Counting bigram | 2.4546 |
+| Neural bigram, 200 steps | 2.4660 |
+
+The two bigram models differ by only 0.011, as expected for the same model fitted two ways. The bigram only sees one previous character, so its samples are poor (for example `momasurailezitynn` and `konimittain`).
+
+**MLP language model.** Each of the previous 3 characters is replaced by a learned 10-number embedding, the three are concatenated (30 numbers), pass through 200 `tanh` units and give 27 logits: 11,897 parameters in total. It trains with mini-batches of 32. The learning rate comes from a sweep (10^-3 to 1) and is divided by 10 for the last 40% of 100,000 steps. The shuffled names are split 80/10/10; the dev split guides choices and the test split is used once. The bigram baseline is counted on the **train** names only and scored on dev, so the comparison is fair.
+
+![Learning-rate search](reports/figures/03_lr_search.png)
+![MLP train and dev loss](reports/figures/04_mlp_loss.png)
+![Character embeddings](reports/figures/05_embeddings.png)
+
+| Model | Loss |
+|---|---|
+| Uniform guessing, ln 27 | 3.2958 (dev) |
+| Bigram, counts from train names | 2.4533 (dev) |
+| MLP, 3-character context | 2.1721 (train), 2.1959 (dev), 2.1949 (test) |
+
+- **The MLP beats the bigram by 0.26 on dev (10.5% lower).** Train, dev and test losses are within 0.025 of each other, so it is not overfitting. Samples such as `carmah`, `amille` and `mili` look like names.
+- **The learning-rate sweep bottoms out near log10(lr) = -0.82 (about 0.15).** I used 0.1.
+- **Decaying the learning rate gave the largest single gain.** At step 60,000 the train loss was 2.38; ten thousand steps after dividing the rate by 10 it was 2.18.
+- **A badly scaled start wastes early steps.** The first mini-batch loss was 27.88 against the 3.30 expected from a model that starts out guessing uniformly, because the last layer is initialised with large random weights. The loss falls from 23.5 to about 4 in the first few thousand steps. Scaling the last layer's weights down and setting its bias to zero would start near 3.30.
+- **Embeddings (first two of 10 dimensions):** most consonants form one tight cluster; the vowels `a`, `e`, `o` and `u` sit apart from it, and `i`, `y`, `q` and `s` are outliers. Two dimensions show only part of the structure.
+
+### 6. Byte-level BPE tokenizer
+`src/bpe.py` starts from the 256 UTF-8 byte values and repeatedly merges the most frequent adjacent pair into a new token, for 256 merges (vocabulary 512). Encoding replays the merges and always applies the **earliest-learned** one that is present. Decoding joins the tokens' bytes. Because everything is bytes, any string round-trips, including `café 你好`: the round-trip checks on six sample strings and on the first 5,000 characters of the training text all pass.
+
+The training text has 163,366 characters but 169,965 bytes, because some characters take 2 to 3 bytes in UTF-8. The same 512-token tokenizer was trained on four texts of increasing size, and compression (bytes per token, higher is better) was measured on the training text itself and on four unseen sentences:
+
+| Training text | On the training text | `hello world` | Fox sentence | `naive cafe resume` | Digits |
+|---|---|---|---|---|---|
+| 2,101 bytes | 3.05 | 1.38 | 1.33 | 1.31 | 1.00 |
+| 9,462 bytes | 2.41 | 1.83 | 1.69 | 1.42 | 1.00 |
+| 59,566 bytes | 2.22 | 1.83 | 1.63 | 1.55 | 1.00 |
+| 169,965 bytes | 2.22 | 1.57 | 1.69 | 1.42 | 1.00 |
+
+Final run, compared with GPT-2's tokenizer (tiktoken):
+
+| Text | Bytes | My tokens (512 vocab) | Bytes per token | GPT-2 tokens |
+|---|---|---|---|---|
+| Training text | 169,965 | 76,608 | 2.22 | not measured |
+| `hello world` | 11 | 7 | 1.57 | 2 |
+| `The quick brown fox jumps over the lazy dog.` | 44 | 26 | 1.69 | 10 |
+| `naive cafe resume` | 17 | 12 | 1.42 | 4 |
+| `12345 + 67890 = 80235` | 21 | 21 | 1.00 | 9 |
+
+- **Memorising shrinks, then levels off.** Compression of the training text falls from 3.05 to 2.22 as the text grows from 2 KB to 58 KB, and stays at 2.22 at 166 KB. Over the three text sentences, the gap between training-text and unseen-text compression falls from about 1.7 to about 0.6 and then stays there.
+- **With 256 merges, the vocabulary is now the limit, not the amount of text.** Unseen-sentence compression no longer improves consistently (`hello world` 1.83 to 1.57, the fox sentence 1.63 to 1.69, `naive cafe resume` 1.55 to 1.42). Four short sentences are also a noisy test, so a held-out slice of the text is the better measure.
+- **Digits are not merged at all** (21 tokens for 21 bytes), because the text contains almost no numbers.
+- **GPT-2 produces far fewer tokens** because its vocabulary is about 50,000 against 512 and it was trained on a vastly larger corpus.
+- **It also splits text with a regex before merging**, so merges never cross word and punctuation boundaries, and it has special tokens such as `<|endoftext|>`. Mine merges across spaces and punctuation.
+- **Next:** hold out 10% of the text and measure compression on it, try a larger vocabulary (for example 1,024), and stop merging when the best pair occurs fewer than twice.
+
+### 7. Self-attention (in progress)
+`src/attention_head.py` builds one causal attention head in steps: averaging the past with loops, with one matrix multiply and with a masked softmax (all three must agree), then queries, keys and values, scaled scores, a future mask and softmax. The tests check that each row of attention weights sums to 1, that no weight falls on future positions, that the first position attends only to itself, and that changing the last token leaves every earlier output unchanged (causality).
+
+## Project structure
+```
+micrograd/       value.py (autograd engine), mlp.py (Neuron, Layer, MLP), tests.py (7 tests)
+src/             data.py (loan-data splits), pytorch_loop.py, tabular_classifier.py,
+                 dropout_early_stopping.py, bigram.py, mlp_chars.py, bpe.py, attention_head.py
+reports/         figures/ (charts) and CSV result tables
+data/            datasets (not committed)
+README.md
+```
+
+## How to run
+Requires Python 3.11+.
+
+1. Install dependencies:
+   ```
+   pip install torch scikit-learn pandas numpy matplotlib tiktoken
+   ```
+2. Put the datasets in `data/` as described above.
+3. Run the pieces:
+   ```
+   python micrograd/tests.py                 # all seven tests print "passed"
+   python src/pytorch_loop.py                # toy problem, writes the loss comparison figure
+   python src/tabular_classifier.py          # loan-default MLP against logistic regression
+   python src/dropout_early_stopping.py      # trains four small models and runs the bootstrap
+   python src/bigram.py                      # counting and neural bigram
+   python src/mlp_chars.py                   # a few minutes on CPU
+   python src/bpe.py                         # trains the tokenizer and compares it with tiktoken
+   ```
+
+## What I learned
+- **The chain rule drives the backward pass.** The forward pass only computes values. Gradients accumulate with `+=`, and must be zeroed before each backward pass.
+- **Check shapes and print results.** Silent errors (a broadcast loss, a slice left in the code, a shuffled list that was never used) were the most common mistakes. Notebook-style bare expressions print nothing in a script.
+- **Prevent leakage.** Fit scalers on the training set only, and choose thresholds, epochs and configurations on validation data. The test set is used once.
+- **Always compare with a baseline.** A trivial predictor, logistic regression, uniform guessing (ln 27) and a bigram model each put a number in perspective, and the baseline must be fitted fairly (counts from the training split only).
+- **Measure on held-out data.** The tokenizer looked good on its own training text and weaker on new text, and the gap shrank as the training text grew from 2 KB to 58 KB, then stayed about the same at 166 KB.
+- **Report null results.** The neural network did not beat logistic regression, and dropout did not help when there was no overfitting.
+- **Initialisation and learning-rate schedules matter.** A start 8 times above the expected loss and a late learning-rate decay changed the MLP's training far more than any architecture choice.
 
 ## Limitations
+- micrograd is scalar-only and slow, supports only `tanh`, `exp` and `**` as non-linearities, and uses plain gradient descent.
+- The 4-example toy problem shows that gradients are correct, not that a model generalises.
+- The tabular results come from a single split, and the main sweep from a single seed. The ROC-AUC of about 0.76 is moderate, and the dataset appears synthetic, so the results show the pipeline and not real lending behaviour.
+- The threshold maximises F1 and ignores the real costs of a missed default against a false alarm.
+- The language models learn names only, with a 3-character context, so their losses do not transfer to other text. The MLP's initialisation was not tuned.
+- The tokenizer was trained on 166 KB of text, has a vocabulary of only 512, is written in plain Python (slow on large inputs) and has no regex pre-splitting, so it is not compatible with tiktoken's vocabulary.
+- The attention head is a single head: no multi-head attention, residual connections or layer normalisation yet.
 
-- Scalar-only and slow: every number is a separate `Value` object, with no tensors and no batching.
-- Only `tanh` is supported as an activation function, and only plain gradient descent as the optimizer.
-- The MLP is trained on a 4-example toy dataset. A low loss there shows that the engine computes correct gradients, not that the model generalises.

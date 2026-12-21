@@ -50,7 +50,7 @@ def train_bpe(ids, vocab_size):
     vocab = {i: bytes([i]) for i in range(256)}
     for i in range(vocab_size - 256):
         stats = get_stats(ids)
-        if  not stats:
+        if not stats:
             break
         pair = max(stats, key=stats.get)
         new_id = 256 + i
@@ -98,11 +98,11 @@ for s in samples:
 
 assert decode(encode(text[:5000], merges), vocab) == text[:5000]
 
-token_all = encode(text, merges)
+tokens_all = encode(text, merges)
 
 print(
-    f"compression: {len(ids):,} bytes {len(token_all):,} -> tokens "
-    f"{len(ids) / len(token_all):.2f} bytes per token"
+    f"compression: {len(ids):,} bytes -> {len(tokens_all):,} tokens "
+    f"({len(ids) / len(tokens_all):.2f} bytes per token)"
 )
 
 try:

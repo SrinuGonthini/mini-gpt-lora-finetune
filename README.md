@@ -3,21 +3,22 @@
 Builds a small GPT language model from scratch in PyTorch, then fine-tunes an open pretrained model with LoRA on a custom question-answer dataset. The project is built bottom-up: a hand-written autograd engine, PyTorch training loops, a carefully evaluated tabular classifier, character-level language models, a byte-level BPE tokenizer and, next, attention and the transformer block.
 
 ## Status
-In progress (phase 3 of 4). The autograd engine, training loops, tabular classifier, bigram and MLP language models and BPE tokenizer are built and tested. The causal self-attention head is being built; the Mini-GPT and the LoRA fine-tune are planned.
+In progress (phase 3 of 4). The autograd engine, training loops, tabular classifier, bigram and MLP language models, BPE tokenizer and a single causal self-attention head are built and tested. Multi-head attention and the transformer block are in progress; the Mini-GPT and the LoRA fine-tune are planned.
 
 ## Next steps
-Finish and test the attention head, add multi-head attention and the transformer block, train the Mini-GPT, then fine-tune an open model with LoRA on a 200-500 example question-answer dataset and evaluate it. Evaluate the tokenizer on held-out text and try a larger vocabulary.
+Add multi-head attention and the transformer block, train the Mini-GPT, then fine-tune an open model with LoRA on a 200-500 example question-answer dataset and evaluate it. Evaluate the tokenizer on held-out text and try a larger vocabulary.
 
 ## At a glance
 | | |
 |---|---|
 | Goal | A small GPT trained from scratch, then a LoRA fine-tune of an open model on question-answer data |
-| Built so far | Autograd engine, MLP, PyTorch loops, loan-default classifier, bigram and MLP character models, BPE tokenizer |
+| Built so far | Autograd engine, MLP, PyTorch loops, loan-default classifier, bigram and MLP character models, BPE tokenizer, causal self-attention head |
 | Autograd check | 7 automated tests pass; gradients match hand derivation and PyTorch to floating-point precision |
 | Key finding (tabular) | A PyTorch MLP did not beat logistic regression on 255,347 loans (test ROC-AUC 0.761 against 0.766); train and validation loss differed by only about 0.002, so dropout and weight decay had nothing to fix |
 | Language models (names) | Dev loss falls from 3.30 (uniform guessing) to 2.45 (bigram) to 2.20 (MLP with learned embeddings); test loss 2.19 |
+| Attention | One causal head (1,536 parameters) with tests for weights summing to 1, no weight on future positions and unchanged earlier outputs when a later token changes |
 | Evaluation habits | Splits before scaling, thresholds and early stopping chosen on validation data, test set used once, a baseline in every comparison |
-| Next | Single attention head, multi-head attention, transformer block, Mini-GPT, LoRA |
+| Next | Multi-head attention, transformer block, Mini-GPT, LoRA |
 
 ## Architecture
 ```mermaid
@@ -32,9 +33,9 @@ flowchart TD
     classDef done fill:#d4edda,stroke:#2e7d32
     classDef wip fill:#fff3cd,stroke:#b8860b
     classDef todo fill:#f1f1f1,stroke:#999,stroke-dasharray: 4 3
-    class BPE,EMB,AG done
-    class ATT wip
-    class BLK,GPT,LORA todo
+    class BPE,EMB,ATT,AG done
+    class BLK wip
+    class GPT,LORA todo
 ```
 Green is built, yellow is in progress, dashed grey is planned.
 
@@ -43,20 +44,19 @@ Python, PyTorch, NumPy, pandas, scikit-learn, matplotlib. Planned: Hugging Face 
 
 ## Project plan
 - [x] Tensors, autograd and gradient descent basics
-- [x] Autograd engine (micrograd) with `Neuron`, `Layer` and `MLP` 
-- [x] Test suite: gradients against hand derivation and PyTorch 
-- [x] PyTorch training loop, full-batch against mini-batch 
-- [x] Tabular classifier with train/validation/test splits and a scikit-learn baseline 
-- [x] Dropout, weight decay, class weighting, early stopping and a bootstrap comparison 
+- [x] Autograd engine (micrograd) with `Neuron`, `Layer` and `MLP`
+- [x] Test suite: gradients against hand derivation and PyTorch
+- [x] PyTorch training loop, full-batch against mini-batch
+- [x] Tabular classifier with train/validation/test splits and a scikit-learn baseline
+- [x] Dropout, weight decay, class weighting, early stopping and a bootstrap comparison
 - [x] Bigram language model, counting and neural
-- [x] MLP character model with learned embeddings 
+- [x] MLP character model with learned embeddings
 - [x] Byte-level BPE tokenizer (trained on a 166 KB text, held-out evaluation planned)
+- [x] Single causal attention head
 - [ ] Seed-to-seed check of the class-weighting result
-- [ ] Single causal attention head 
-- [ ] Multi-head attention and transformer block 
-- [ ] Mini-GPT trained from scratch 
+- [ ] Multi-head attention and transformer block (in progress)
+- [ ] Mini-GPT trained from scratch
 - [ ] LoRA fine-tune, evaluation, blog post and demo
-
 
 ## Datasets
 - **Loan default** (tabular classifier): 255,347 loans with 16 features, the target `Default` and 11.6% defaults. It is the cleaned version of the [Loan Default dataset on Kaggle](https://www.kaggle.com/datasets/nikhil1e9/loan-default) used in my Loan Default Prediction API project. Save it as `data/loans_clean.csv`.
@@ -109,7 +109,7 @@ The data has 255,347 rows, 16 features plus 2 engineered ones (`LoanToIncome` an
 ![Train and validation loss](reports/figures/02_tabular_loss.png)
 
 - **The data is imbalanced.** 11.6% of loans default, so always predicting "no default" already scores 88.4% accuracy. Validation accuracy reached only 88.6%, so models are judged on precision, recall, F1, ROC-AUC and PR-AUC.
-- **There is no overfitting.** Train loss ended at 0.3105 and validation loss stayed flat at about 0.312 from the second epoch, a gap of about 0.002. The model extracts what these features allow almost immediately.
+- **There is no overfitting.** Train loss ended at 0.3105 and validation loss stayed flat at about 0.312 from the second epoch, a gap of about 0.002. The model extracts what these features allow almost immediately. (The y-axis of the chart spans only 0.012, which exaggerates the wiggles.)
 
 Test results of the first 20-epoch run (no early stopping):
 
@@ -203,8 +203,21 @@ Final run, compared with GPT-2's tokenizer (tiktoken):
 - **It also splits text with a regex before merging**, so merges never cross word and punctuation boundaries, and it has special tokens such as `<|endoftext|>`. Mine merges across spaces and punctuation.
 - **Next:** hold out 10% of the text and measure compression on it, try a larger vocabulary (for example 1,024), and stop merging when the best pair occurs fewer than twice.
 
-### 7. Self-attention (in progress)
-`src/attention_head.py` builds one causal attention head in steps: averaging the past with loops, with one matrix multiply and with a masked softmax (all three must agree), then queries, keys and values, scaled scores, a future mask and softmax. The tests check that each row of attention weights sums to 1, that no weight falls on future positions, that the first position attends only to itself, and that changing the last token leaves every earlier output unchanged (causality).
+### 7. Causal self-attention
+`src/attention_head.py` builds one attention head in steps, with 32-dimensional embeddings, sequences of 8 tokens and a head size of 16.
+
+- **Three ways of averaging the past agree.** Loops, one matrix multiply with a normalised lower-triangular matrix, and a softmax over a masked matrix of zeros give identical results (checked with `torch.allclose`). The third form is the one attention generalises.
+- **One head of self-attention.** Each position produces a query, a key and a value. The scores `q @ k.T` are scaled by `head_size ** -0.5`, the future is masked with `-inf`, and a softmax turns each row into weights that average the values.
+- **A `Head` module** stores the mask as a buffer (saved with the model, not trained) and slices it to the sequence length, so sequences shorter than the block size also work.
+
+| Check | What it shows |
+|---|---|
+| Attention weights have shape (4, 8, 8) and every row sums to 1 | Each output is a proper weighted average |
+| Weights above the diagonal are exactly 0 | No position looks at a later one |
+| The first position has weight 1.0 on itself | It has nothing earlier to attend to |
+| Output shape (4, 8, 16) with 1,536 parameters (3 matrices of 32 x 16, no biases) | The head has the intended size |
+| Changing the last token leaves every earlier output unchanged, and changes the last output | Causality holds through the whole module |
+| A sequence of 5 tokens, shorter than the block size of 8, works | The mask is sliced correctly |
 
 ## Project structure
 ```
@@ -233,6 +246,7 @@ Requires Python 3.11+.
    python src/bigram.py                      # counting and neural bigram
    python src/mlp_chars.py                   # a few minutes on CPU
    python src/bpe.py                         # trains the tokenizer and compares it with tiktoken
+   python src/attention_head.py              # attention head; silent when every assert passes
    ```
 
 ## What I learned
@@ -243,6 +257,8 @@ Requires Python 3.11+.
 - **Measure on held-out data.** The tokenizer looked good on its own training text and weaker on new text, and the gap shrank as the training text grew from 2 KB to 58 KB, then stayed about the same at 166 KB.
 - **Report null results.** The neural network did not beat logistic regression, and dropout did not help when there was no overfitting.
 - **Initialisation and learning-rate schedules matter.** A start 8 times above the expected loss and a late learning-rate decay changed the MLP's training far more than any architecture choice.
+- **A method must use its own parameters, not globals.** The attention head scaled its scores by a module-level `head_size`, which only worked because both were 16. A test with a head of a different size catches it.
+- **Attention is a weighted average with a mask.** Making the weights depend on the data (queries and keys) and blocking the future is all that separates it from simple averaging.
 
 ## Limitations
 - micrograd is scalar-only and slow, supports only `tanh`, `exp` and `**` as non-linearities, and uses plain gradient descent.
@@ -251,5 +267,4 @@ Requires Python 3.11+.
 - The threshold maximises F1 and ignores the real costs of a missed default against a false alarm.
 - The language models learn names only, with a 3-character context, so their losses do not transfer to other text. The MLP's initialisation was not tuned.
 - The tokenizer was trained on 166 KB of text, has a vocabulary of only 512, is written in plain Python (slow on large inputs) and has no regex pre-splitting, so it is not compatible with tiktoken's vocabulary.
-- The attention head is a single head: no multi-head attention, residual connections or layer normalisation yet.
-
+- Only a single attention head is built so far; multi-head attention, residual connections and layer normalisation come with the transformer block.

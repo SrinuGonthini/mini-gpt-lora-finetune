@@ -1,25 +1,26 @@
 # mini-gpt-lora-finetune
 
-Builds a small GPT language model from scratch in PyTorch, then fine-tunes an open pretrained model with LoRA on a custom question-answer dataset. The project is built bottom-up: a hand-written autograd engine, PyTorch training loops, a carefully evaluated tabular classifier, character-level language models, a byte-level BPE tokenizer and, next, attention and the transformer block.
+Builds a small GPT language model from scratch in PyTorch, then fine-tunes an open pretrained model with LoRA on a custom question-answer dataset. The project is built bottom-up: a hand-written autograd engine, PyTorch training loops, a carefully evaluated tabular classifier, character-level language models, a byte-level BPE tokenizer, causal self-attention, the transformer block and a first Mini-GPT, with LoRA fine-tuning next.
 
 ## Status
-In progress (phase 3 of 4). The autograd engine, training loops, tabular classifier, bigram and MLP language models, BPE tokenizer, a causal self-attention head and the transformer block are built and tested. Multi-head attention and the transformer block are built and tested; the Mini-GPT (embeddings, a stack of blocks, output layer, text generation) is being assembled; the LoRA fine-tune is planned.
+In progress (phase 3 of 4). The autograd engine, training loops, tabular classifier, bigram and MLP language models, BPE tokenizer, causal self-attention, the transformer block and a first Mini-GPT training run on Tiny Shakespeare are built and tested. Training on a custom text comes next, then the LoRA fine-tune.
 
 ## Next steps
-Assemble and train the Mini-GPT, then fine-tune an open model with LoRA on a 200-500 example question-answer dataset and evaluate it. Evaluate the tokenizer on held-out text and try a larger vocabulary.
+Train the Mini-GPT on a custom text, then fine-tune an open model with LoRA on a 200-500 example question-answer dataset and evaluate it. Evaluate the tokenizer on held-out text and try a larger vocabulary.
 
 ## At a glance
 | | |
 |---|---|
 | Goal | A small GPT trained from scratch, then a LoRA fine-tune of an open model on question-answer data |
-| Built so far | Autograd engine, MLP, PyTorch loops, loan-default classifier, bigram and MLP character models, BPE tokenizer, causal self-attention head, multi-head attention and transformer block |
+| Built so far | Autograd engine, MLP, PyTorch loops, loan-default classifier, bigram and MLP character models, BPE tokenizer, causal self-attention head, multi-head attention, transformer block, Mini-GPT (first training run) |
 | Autograd check | 7 automated tests pass; gradients match hand derivation and PyTorch to floating-point precision |
 | Key finding (tabular) | A PyTorch MLP did not beat logistic regression on 255,347 loans (test ROC-AUC 0.761 against 0.766); train and validation loss differed by only about 0.002, so dropout and weight decay had nothing to fix |
 | Language models (names) | Dev loss falls from 3.30 (uniform guessing) to 2.45 (bigram) to 2.20 (MLP with learned embeddings); test loss 2.19 |
 | Attention | One causal head (1,536 parameters) with tests for weights summing to 1, no weight on future positions and unchanged earlier outputs when a later token changes |
 | Transformer block | 12,608 parameters for 32 dimensions and 4 heads; tests for output shape, parameter count, causality through the whole block and the residual path |
+| Mini-GPT (first run) | 209,729 parameters, 2,000 steps on Tiny Shakespeare: validation loss 4.65 to 1.95 (uniform guessing is 4.17), a perplexity of about 7; samples have the layout of a play but mostly invented words |
 | Evaluation habits | Splits before scaling, thresholds and early stopping chosen on validation data, test set used once, a baseline in every comparison |
-| Next | Mini-GPT trained on text, LoRA |
+| Next | Mini-GPT on a custom text, LoRA |
 
 ## Architecture
 ```mermaid
@@ -34,8 +35,7 @@ flowchart TD
     classDef done fill:#d4edda,stroke:#2e7d32
     classDef wip fill:#fff3cd,stroke:#b8860b
     classDef todo fill:#f1f1f1,stroke:#999,stroke-dasharray: 4 3
-    class BPE,EMB,ATT,BLK,AG done
-    class GPT wip
+    class BPE,EMB,ATT,BLK,GPT,AG done
     class LORA todo
 ```
 Green is built, yellow is in progress, dashed grey is planned.
@@ -56,13 +56,14 @@ Python, PyTorch, NumPy, pandas, scikit-learn, matplotlib. Planned: Hugging Face 
 - [x] Single causal attention head
 - [ ] Seed-to-seed check of the class-weighting result
 - [x] Multi-head attention and transformer block
-- [ ] Mini-GPT trained from scratch (in progress)
+- [x] Mini-GPT trained from scratch (first run on Tiny Shakespeare; a custom text is next)
 - [ ] LoRA fine-tune, evaluation, blog post and demo
 
 ## Datasets
 - **Loan default** (tabular classifier): 255,347 loans with 16 features, the target `Default` and 11.6% defaults. It is the cleaned version of the [Loan Default dataset on Kaggle](https://www.kaggle.com/datasets/nikhil1e9/loan-default) used in my Loan Default Prediction API project. Save it as `data/loans_clean.csv`.
 - **Names** (bigram and MLP language models): the list of names from [karpathy/makemore](https://github.com/karpathy/makemore). Save it as `data/names.txt`.
 - **Tokenizer text**: an English text file saved as `data/text-tokenizer.txt`. The current text has 163,366 characters (169,965 bytes, about 166 KB).
+- **Tiny Shakespeare** (Mini-GPT): about 1.1 MB of Shakespeare's plays. Save it as `data/input.txt`.
 
 The `data/` folder is not committed to Git.
 
@@ -176,7 +177,7 @@ The two bigram models differ by only 0.011, as expected for the same model fitte
 - **Embeddings (first two of 10 dimensions):** most consonants form one tight cluster; the vowels `a`, `e`, `o` and `u` sit apart from it, and `i`, `y`, `q` and `s` are outliers. Two dimensions show only part of the structure.
 
 ### 6. Byte-level BPE tokenizer
-`src/bpe.py` starts from the 256 UTF-8 byte values and repeatedly merges the most frequent adjacent pair into a new token, for 256 merges (vocabulary 512). Encoding replays the merges and always applies the **earliest-learned** one that is present. Decoding joins the tokens' bytes. Because everything is bytes, any string round-trips, including `café 你好`: the round-trip checks on six sample strings and on the first 5,000 characters of the training text all pass.
+`makemore/bpe.py` starts from the 256 UTF-8 byte values and repeatedly merges the most frequent adjacent pair into a new token, for 256 merges (vocabulary 512). Encoding replays the merges and always applies the **earliest-learned** one that is present. Decoding joins the tokens' bytes. Because everything is bytes, any string round-trips, including `café 你好`: the round-trip checks on six sample strings and on the first 5,000 characters of the training text all pass.
 
 The training text has 163,366 characters but 169,965 bytes, because some characters take 2 to 3 bytes in UTF-8. The same 512-token tokenizer was trained on four texts of increasing size, and compression (bytes per token, higher is better) was measured on the training text itself and on four unseen sentences:
 
@@ -205,7 +206,7 @@ Final run, compared with GPT-2's tokenizer (tiktoken):
 - **Next:** hold out 10% of the text and measure compression on it, try a larger vocabulary (for example 1,024), and stop merging when the best pair occurs fewer than twice.
 
 ### 7. Causal self-attention
-`src/attention_head.py` builds one attention head in steps, with 32-dimensional embeddings, sequences of 8 tokens and a head size of 16.
+`makemore/attention_head.py` builds one attention head in steps, with 32-dimensional embeddings, sequences of 8 tokens and a head size of 16.
 
 - **Three ways of averaging the past agree.** Loops, one matrix multiply with a normalised lower-triangular matrix, and a softmax over a masked matrix of zeros give identical results (checked with `torch.allclose`). The third form is the one attention generalises.
 - **One head of self-attention.** Each position produces a query, a key and a value. The scores `q @ k.T` are scaled by `head_size ** -0.5`, the future is masked with `-inf`, and a softmax turns each row into weights that average the values.
@@ -221,7 +222,7 @@ Final run, compared with GPT-2's tokenizer (tiktoken):
 | A sequence of 5 tokens, shorter than the block size of 8, works | The mask is sliced correctly |
 
 ### 8. Transformer block
-`src/transformer_block.py` assembles the block from the attention head: **multi-head attention** (4 heads of size 8, concatenated and mixed by a linear projection), a **feed-forward network** (32 to 128 to 32 with a ReLU) and two **layer norms**, joined with residual connections in the pre-norm form `x = x + attention(norm(x))` then `x = x + feedforward(norm(x))`. The block keeps the shape (batch, time, 32), so blocks can be stacked.
+`makemore/transformer.py` assembles the block from the attention head: **multi-head attention** (4 heads of size 8, concatenated and mixed by a linear projection), a **feed-forward network** (32 to 128 to 32 with a ReLU) and two **layer norms**, joined with residual connections in the pre-norm form `x = x + attention(norm(x))` then `x = x + feedforward(norm(x))`. The block keeps the shape (batch, time, 32), so blocks can be stacked.
 
 | Part | Parameters (32 dimensions, 4 heads) |
 |---|---|
@@ -243,13 +244,42 @@ Final run, compared with GPT-2's tokenizer (tiktoken):
 - **The feed-forward network holds most of the parameters** (8,352 of 12,608), more than the attention heads (3,072).
 - **Layer norm and the feed-forward network work on each position separately**, so only attention mixes positions, and its mask keeps the whole block causal.
 
+### 9. Mini-GPT (first run)
+`src/mini_gpt.py` assembles the model from the blocks above: token and position embeddings (64 dimensions, a context of 32 characters), 4 transformer blocks with 4 heads each, and a linear layer to the vocabulary of 65 characters. It has 209,729 parameters. Training uses AdamW (learning rate 1e-3), batches of 32 sequences of 32 characters and 5,000 steps, which is about two passes over the 1.0 million training characters (the first 90% of the text). The loss is averaged over 200 batches of each split every 500 steps.
+
+| Step | Train loss | Validation loss |
+|---|---|---|
+| 0 | 4.4113 | 4.4021 |
+| 500 | 2.1591 | 2.1917 |
+| 1000 | 1.9418 | 2.0131 |
+| 1500 | 1.8356 | 1.9397 |
+| 2,000 | 1.7503 | 1.9009 |
+| 2,500 | 1.7086 | 1.8597 |
+| 3,000 | 1.6725 | 1.8377 |
+| 3,500 | 1.6410 | 1.8031 |
+| 4,000 | 1.6163 | 1.7845 |
+| 4,500 | 1.6020 | 1.7594 |
+
+- **The model starts near uniform guessing and learns quickly.** Guessing among 65 characters gives a loss of ln 65 = 4.17; the first step shows 4.65, and the validation loss falls to 1.95 by step 1,750. A loss of 1.95 is a perplexity of about 7: the model is about as unsure as a choice among seven equally likely characters, against 65 for guessing.
+- **A gap between train and validation loss is opening.** It grew from 0.007 at step 250 to 0.103 at step 1,750. Validation loss was still falling, so this is not yet overfitting in the sense of a rising validation loss, but the model is starting to fit the training text more than unseen text.
+- **The samples have the layout of a play and mostly invented words**, which is what a loss near 1.9 gives. Speaker names in capitals followed by a colon, line breaks and punctuation are learned; spelling is not yet:
+
+```
+LUSTAMEd:
+What broness his stadio.
+
+PANGBELHOM:
+But my wis upolds abe cale you will sefule holl
+```
+
+- **Issues found in review of this run, to be fixed before the next run:** the final layer norm was defined but never applied, attention scores were scaled by the embedding size (64) instead of the head size (16), and generation cropped the context to `batch_size` instead of `block_size` (it worked only because both are 32). The numbers above come from this first version, and no bigram baseline was computed yet.
+
 ## Project structure
 ```
 micrograd/       value.py (autograd engine), mlp.py (Neuron, Layer, MLP), tests.py (7 tests)
-makemore/        bigram.py, mlp_chars.py, bpe.py attention_head.py,
-                 transformer.py              
-src/             data.py (loan-data splits), pytorch_loop.py, tabular_classifier.py,
-                 dropout_early_stopping.py
+makemore/        bigram.py, mlp_chars.py, bpe.py, attention_head.py, transformer.py
+src/             data.py (loan-data splits), pytorch_loop.py, classifier.py, mini_gpt.py
+                 dropout_es.py
 reports/         figures/ (charts) and CSV result tables
 data/            datasets (not committed)
 README.md
@@ -267,13 +297,14 @@ Requires Python 3.11+.
    ```
    python micrograd/tests.py                 # all seven tests print "passed"
    python src/pytorch_loop.py                # toy problem, writes the loss comparison figure
-   python src/tabular_classifier.py          # loan-default MLP against logistic regression
-   python src/dropout_early_stopping.py      # trains four small models and runs the bootstrap
-   python makemore/bigram.py                      # counting and neural bigram
-   python makemore/mlp_chars.py                   # a few minutes on CPU
-   python makemore/bpe.py                         # trains the tokenizer and compares it with tiktoken
-   python makemore/attention_head.py              # attention head; silent when every assert passes
-   python makemore/transformer.py           # transformer block and stack; silent when every assert passes
+   python src/classifier.py          # loan-default MLP against logistic regression
+   python src/dropout_es.py      # trains four small models and runs the bootstrap
+   python makemore/bigram.py                 # counting and neural bigram
+   python makemore/mlp_chars.py              # a few minutes on CPU
+   python makemore/bpe.py                    # trains the tokenizer and compares it with tiktoken
+   python makemore/attention_head.py         # attention head; silent when every assert passes
+   python makemore/transformer.py            # transformer block and stack; silent when every assert passes
+   python src/mini_gpt.py               # trains the mini-GPT on data/input.txt and prints a sample
    ```
 
 ## What I learned
@@ -287,6 +318,8 @@ Requires Python 3.11+.
 - **A method must use its own parameters, not globals.** The attention head scaled its scores by a module-level `head_size`, which only worked because both were 16. A test with a head of a different size catches it.
 - **A test must be able to fail.** A causality test once passed vacuously because it changed `x` instead of its copy `x2`, so it compared the model with itself. A test should be shown to fail on deliberately broken code, for example with the mask removed.
 - **Attention is a weighted average with a mask.** Making the weights depend on the data (queries and keys) and blocking the future is all that separates it from simple averaging.
+- **Equal settings hide bugs.** `generate` cropped the context to `batch_size` instead of `block_size`, and it worked only because both were 32. A parameter count cannot see a layer that is defined but never called (the final layer norm), so tests should check behaviour: change a layer's weights and see whether the output changes.
+- **Read a loss in context.** A validation loss of 1.95 on 65 characters is a perplexity of about 7, against 65 for guessing; a number means little without a baseline.
 
 ## Limitations
 - micrograd is scalar-only and slow, supports only `tanh`, `exp` and `**` as non-linearities, and uses plain gradient descent.
@@ -295,4 +328,4 @@ Requires Python 3.11+.
 - The threshold maximises F1 and ignores the real costs of a missed default against a false alarm.
 - The language models learn names only, with a 3-character context, so their losses do not transfer to other text. The MLP's initialisation was not tuned.
 - The tokenizer was trained on 166 KB of text, has a vocabulary of only 512, is written in plain Python (slow on large inputs) and has no regex pre-splitting, so it is not compatible with tiktoken's vocabulary.
-- The transformer block has only been tested on random inputs with 32 dimensions; the full GPT has not been trained yet.
+- The Mini-GPT is tiny (about 210,000 parameters, a 32-character context) and was trained for only 2,000 steps on one text, so its samples are mostly invented words. The first run had three bugs (see section 9) and no bigram baseline.

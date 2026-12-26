@@ -1,4 +1,5 @@
 from pathlib import Path
+from dataclasses import dataclass, replace
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -6,55 +7,65 @@ import torch.nn.functional as F
 ROOT = Path(__file__).resolve().parents[1]
 text = (ROOT / "data" / "input.txt").read_text(encoding="utf-8")
 
-torch.manual_seed(1337)
-g = torch.Generator().manual_seed(1337)
-batch_size = 32
-block_size = 32
-n_embd = 64
-n_layer = 4
-n_head = 4
-dropout = 0.0
-max_iters = 5000
-eval_interval = 500
-eval_iters = 200
 
-chars = sorted(set(text))
-vocab_size = len(chars)
-stoi = {ch: i for i, ch in enumerate(chars)}
-itos = {i: ch for i, ch in enumerate(chars)}
-encode = lambda s: [stoi[c] for c in s]
-decode = lambda l: "".join([itos[i] for i in l])
-
-assert decode(encode("Hi there")) == "Hi there"
-
-n = int(0.9 * len(text))
-data = torch.tensor(encode(text), dtype=torch.long)
-train_data = data[:n]
-val_data = data[n:]
+@dataclass
+class Config:
+    vocab_size: int = 65
+    batch_size: int = 32
+    block_size: int = 32
+    n_embd: int = 64
+    n_layer: int = 4
+    n_head: int = 4
+    dropout: float = 0.0
+    max_iters: int = 5000
+    lr: float = 1e-3
+    eval_interval: int = 500
+    eval_iters: int = 200
+    seed: int = 1337
 
 
-def get_batch(split):
+cfg = Config()
 
-    d = train_data if split == "train" else val_data
-    ix = torch.randint(len(d) - block_size, (batch_size,), generator=g)
-    x = torch.stack([d[i : i + block_size] for i in ix])
-    y = torch.stack([d[i + 1 : i + block_size + 1] for i in ix])
+
+def prepare(text):
+
+    chars = sorted(set(text))
+    vocab_size = len(chars)
+    stoi = {ch: i for i, ch in enumerate(chars)}
+    itos = {i: ch for i, ch in enumerate(chars)}
+    encode = lambda s: [stoi[c] for c in s]
+    decode = lambda l: "".join([itos[i] for i in l])
+
+    n = int(0.9 * len(text))
+    data = torch.tensor(encode(text), dtype=torch.long)
+    train_data = data[:n]
+    val_data = data[n:]
+    return decode, encode, train_data, val_data, vocab_size
+
+
+def get_batch(data, cfg, g):
+
+    ix = torch.randint(
+        len(data) - cfg.block_size,
+        (cfg.batch_size,),
+        generator=g,
+    )
+    x = torch.stack([data[i : i + cfg.block_size] for i in ix])
+    y = torch.stack([data[i + 1 : i + cfg.block_size + 1] for i in ix])
     return x, y
 
 
-xb, yb = get_batch("train")
-assert tuple(xb.shape) == (batch_size, block_size)
-assert torch.allclose(xb[:, 1:], yb[:, :-1])
+# xb, yb = get_batch(train_data, cfg, g)
 
 
 @torch.no_grad()
-def estimate_loss():
+def estimate_loss(model, train_data, val_data, cfg, g):
     out = {}
     model.eval()
-    for split in ["train", "val"]:
-        losses = torch.zeros(eval_iters)
-        for k in range(eval_iters):
-            X, Y = get_batch(split)
+    for split, data in [("train", train_data), ("val", val_data)]:
+        losses = torch.zeros(cfg.eval_iters)
+        for k in range(cfg.eval_iters):
+            X, Y = get_batch(data, cfg, g)
             logits, loss = model(X, Y)
             losses[k] = loss.item()
         out[split] = losses.mean()
@@ -63,13 +74,16 @@ def estimate_loss():
 
 
 class Head(nn.Module):
-    def __init__(self, head_size):
+    def __init__(self, cfg, head_size):
         super().__init__()
-        self.key = nn.Linear(n_embd, head_size, bias=False)
-        self.query = nn.Linear(n_embd, head_size, bias=False)
-        self.value = nn.Linear(n_embd, head_size, bias=False)
-        self.register_buffer("tril", torch.tril(torch.ones(block_size, block_size)))
-        self.dropout = nn.Dropout(dropout)
+        self.key = nn.Linear(cfg.n_embd, head_size, bias=False)
+        self.query = nn.Linear(cfg.n_embd, head_size, bias=False)
+        self.value = nn.Linear(cfg.n_embd, head_size, bias=False)
+        self.head_size = head_size
+        self.register_buffer(
+            "tril", torch.tril(torch.ones(cfg.block_size, cfg.block_size))
+        )
+        self.dropout = nn.Dropout(cfg.dropout)
 
     def forward(self, x):
         B, T, C = x.shape
@@ -85,11 +99,11 @@ class Head(nn.Module):
 
 
 class MultiHeadAttention(nn.Module):
-    def __init__(self, num_heads, head_size):
+    def __init__(self, cfg, num_heads, head_size):
         super().__init__()
-        self.heads = nn.ModuleList([Head(head_size) for _ in range(num_heads)])
-        self.proj = nn.Linear(n_embd, n_embd)
-        self.dropout = nn.Dropout(dropout)
+        self.heads = nn.ModuleList([Head(cfg, head_size) for _ in range(num_heads)])
+        self.proj = nn.Linear(cfg.n_embd, cfg.n_embd)
+        self.dropout = nn.Dropout(cfg.dropout)
 
     def forward(self, x):
         out = torch.cat([h(x) for h in self.heads], dim=-1)
@@ -98,13 +112,13 @@ class MultiHeadAttention(nn.Module):
 
 
 class FeedForward(nn.Module):
-    def __init__(self, n_embd):
+    def __init__(self, cfg):
         super().__init__()
         self.net = nn.Sequential(
-            nn.Linear(n_embd, 4 * n_embd),
+            nn.Linear(cfg.n_embd, 4 * cfg.n_embd),
             nn.ReLU(),
-            nn.Linear(4 * n_embd, n_embd),
-            nn.Dropout(dropout),
+            nn.Linear(4 * cfg.n_embd, cfg.n_embd),
+            nn.Dropout(cfg.dropout),
         )
 
     def forward(self, x):
@@ -112,14 +126,14 @@ class FeedForward(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self, n_embd, n_head):
+    def __init__(self, cfg):
         super().__init__()
-        head_size = n_embd // n_head
-        self.sa_head = MultiHeadAttention(n_head, head_size)
-        self.ffwd = FeedForward(n_embd)
+        head_size = cfg.n_embd // cfg.n_head
+        self.sa_head = MultiHeadAttention(cfg, cfg.n_head, head_size)
+        self.ffwd = FeedForward(cfg)
 
-        self.ln1 = nn.LayerNorm(n_embd)
-        self.ln2 = nn.LayerNorm(n_embd)
+        self.ln1 = nn.LayerNorm(cfg.n_embd)
+        self.ln2 = nn.LayerNorm(cfg.n_embd)
 
     def forward(self, x):
         x = x + self.sa_head(self.ln1(x))
@@ -128,15 +142,14 @@ class Block(nn.Module):
 
 
 class Mini_GPT(nn.Module):
-    def __init__(self):
+    def __init__(self, cfg):
         super().__init__()
-        self.token_emb = nn.Embedding(vocab_size, n_embd)
-        self.pos_emb = nn.Embedding(block_size, n_embd)
-        self.blocks = nn.Sequential(
-            *[Block(n_embd, n_head=n_head) for _ in range(n_layer)]
-        )
-        self.ln_f = nn.LayerNorm(n_embd)
-        self.lm_head = nn.Linear(n_embd, vocab_size)
+        self.cfg = cfg
+        self.token_emb = nn.Embedding(cfg.vocab_size, cfg.n_embd)
+        self.pos_emb = nn.Embedding(cfg.block_size, cfg.n_embd)
+        self.blocks = nn.Sequential(*[Block(cfg) for _ in range(cfg.n_layer)])
+        self.ln_f = nn.LayerNorm(cfg.n_embd)
+        self.lm_head = nn.Linear(cfg.n_embd, cfg.vocab_size)
 
     def forward(self, idx, targets=None):
         B, T = idx.shape
@@ -156,11 +169,12 @@ class Mini_GPT(nn.Module):
         return logits, loss
 
     @torch.no_grad()
-    def generate(self, idx, max_new_tokens):
+    def generate(self, idx, max_new_tokens, temperature=1.0):
         for _ in range(max_new_tokens):
-            idx_cond = idx[:, -block_size:]
+            idx_cond = idx[:, -self.cfg.block_size :]
             logits, loss = self(idx_cond)
             logits = logits[:, -1, :]
+            logits = logits / temperature
             probs = F.softmax(logits, dim=-1)
             idx_next = torch.multinomial(probs, num_samples=1)
             idx = torch.cat((idx, idx_next), dim=1)
@@ -168,22 +182,68 @@ class Mini_GPT(nn.Module):
         return idx
 
 
-model = Mini_GPT()
-sum(p.numel() for p in model.parameters())
+def train(cfg, text):
+    torch.manual_seed(cfg.seed)
 
-optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    decode, encode, train_data, val_data, vocab_size = prepare(text)
+    assert decode(encode("Hi there")) == "Hi there"
 
-for iter in range(max_iters):
-    if iter % eval_interval == 0:
-        losses = estimate_loss()
-        print(
-            f"step {iter}: train_loss {losses['train']:.4f} val_loss {losses['val']:.4f}"
-        )
-    xb, yb = get_batch("train")
-    logits, loss = model(xb, yb)
-    optimizer.zero_grad(set_to_none=True)
-    loss.backward()
-    optimizer.step()
+    cfg = replace(cfg, vocab_size=vocab_size)
 
-context = torch.zeros((1, 1), dtype=torch.long)
-print(decode(model.generate(context, max_new_tokens=500)[0].tolist()))
+    g = torch.Generator().manual_seed(cfg.seed)
+
+    model = Mini_GPT(cfg)
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr)
+
+    for step in range(cfg.max_iters):
+        if step % cfg.eval_interval == 0 or step == cfg.max_iters - 1:
+            losses = estimate_loss(model, train_data, val_data, cfg, g)
+            print(
+                f"step {step}: train_loss {losses['train']:.4f} val_loss {losses['val']:.4f}"
+            )
+        xb, yb = get_batch(train_data, cfg, g)
+        assert tuple(xb.shape) == (cfg.batch_size, cfg.block_size)
+        assert torch.allclose(xb[:, 1:], yb[:, :-1])
+        logits, loss = model(xb, yb)
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        optimizer.step()
+    return model, decode, val_data, train_data
+
+
+def bigram_val_loss(train_data, val_data, vocab_size):
+    V = vocab_size
+    pairs = train_data[:-1] * V + train_data[1:]
+
+    counts = torch.bincount(pairs, minlength=V * V).reshape(V, V)
+    counts = counts.float() + 1
+    probs = counts / counts.sum(1, keepdim=True)
+
+    prev = val_data[:-1]
+    nxt = val_data[1:]
+
+    loss = -torch.log(probs[prev, nxt]).mean()
+
+    return loss.item()
+
+
+def sample(model, decode, n_chars, temperature):
+    model.eval()
+
+    context = torch.zeros((1, 1), dtype=torch.long)
+
+    output = model.generate(context, max_new_tokens=n_chars, temperature=temperature)
+
+    return decode(output[0, 1:].tolist())
+
+
+model, decode, val_data, train_data = train(cfg, text)
+
+bigram_loss = bigram_val_loss(train_data, val_data, model.cfg.vocab_size)
+print(f"biagram_loss , {bigram_loss:.4f}")
+
+for temperature in [0.3, 0.5, 0.8, 1.0, 1.5]:
+    generated = sample(model, decode, 500, temperature=temperature)
+    print(f"temperature :{temperature}")
+    print(f"Generated Text: {generated}")

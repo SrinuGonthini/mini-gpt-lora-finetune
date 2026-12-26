@@ -6,19 +6,19 @@ Builds a small GPT language model from scratch in PyTorch, then fine-tunes an op
 In progress (phase 3 of 4). The autograd engine, training loops, tabular classifier, bigram and MLP language models, BPE tokenizer, causal self-attention, the transformer block and a first Mini-GPT training run on Tiny Shakespeare are built and tested. Training on a custom text comes next, then the LoRA fine-tune.
 
 ## Next steps
-Train the Mini-GPT on a custom text, then fine-tune an open model with LoRA on a 200-500 example question-answer dataset and evaluate it. Evaluate the tokenizer on held-out text and try a larger vocabulary.
+Compare dropout, learning-rate decay and longer training for the Mini-GPT, train it on a custom text, then fine-tune an open model with LoRA on a 200-500 example question-answer dataset and evaluate it. Evaluate the tokenizer on held-out text and try a larger vocabulary.
 
 ## At a glance
 | | |
 |---|---|
 | Goal | A small GPT trained from scratch, then a LoRA fine-tune of an open model on question-answer data |
-| Built so far | Autograd engine, MLP, PyTorch loops, loan-default classifier, bigram and MLP character models, BPE tokenizer, causal self-attention head, multi-head attention, transformer block, Mini-GPT (first training run) |
+| Built so far | Autograd engine, MLP, PyTorch loops, loan-default classifier, bigram and MLP character models, BPE tokenizer, causal self-attention head, multi-head attention, transformer block, Mini-GPT |
 | Autograd check | 7 automated tests pass; gradients match hand derivation and PyTorch to floating-point precision |
 | Key finding (tabular) | A PyTorch MLP did not beat logistic regression on 255,347 loans (test ROC-AUC 0.761 against 0.766); train and validation loss differed by only about 0.002, so dropout and weight decay had nothing to fix |
 | Language models (names) | Dev loss falls from 3.30 (uniform guessing) to 2.45 (bigram) to 2.20 (MLP with learned embeddings); test loss 2.19 |
 | Attention | One causal head (1,536 parameters) with tests for weights summing to 1, no weight on future positions and unchanged earlier outputs when a later token changes |
 | Transformer block | 12,608 parameters for 32 dimensions and 4 heads; tests for output shape, parameter count, causality through the whole block and the residual path |
-| Mini-GPT (first run) | 209,729 parameters, 2,000 steps on Tiny Shakespeare: validation loss 4.65 to 1.95 (uniform guessing is 4.17), a perplexity of about 7; samples have the layout of a play but mostly invented words |
+| Mini-GPT | 209,729 parameters, 5,000 steps (about 5 passes) on Tiny Shakespeare: validation loss 4.40 to 1.75, a perplexity of 5.7 against 12 for a bigram and 65 for guessing; train-validation gap about 0.16 |
 | Evaluation habits | Splits before scaling, thresholds and early stopping chosen on validation data, test set used once, a baseline in every comparison |
 | Next | Mini-GPT on a custom text, LoRA |
 
@@ -56,7 +56,7 @@ Python, PyTorch, NumPy, pandas, scikit-learn, matplotlib. Planned: Hugging Face 
 - [x] Single causal attention head
 - [ ] Seed-to-seed check of the class-weighting result
 - [x] Multi-head attention and transformer block
-- [x] Mini-GPT trained from scratch (first run on Tiny Shakespeare; a custom text is next)
+- [x] Mini-GPT trained from scratch (5,000 steps on Tiny Shakespeare; experiments and a custom text are next)
 - [ ] LoRA fine-tune, evaluation, blog post and demo
 
 ## Datasets
@@ -244,42 +244,56 @@ Final run, compared with GPT-2's tokenizer (tiktoken):
 - **The feed-forward network holds most of the parameters** (8,352 of 12,608), more than the attention heads (3,072).
 - **Layer norm and the feed-forward network work on each position separately**, so only attention mixes positions, and its mask keeps the whole block causal.
 
-### 9. Mini-GPT (first run)
-`src/mini_gpt.py` assembles the model from the blocks above: token and position embeddings (64 dimensions, a context of 32 characters), 4 transformer blocks with 4 heads each, and a linear layer to the vocabulary of 65 characters. It has 209,729 parameters. Training uses AdamW (learning rate 1e-3), batches of 32 sequences of 32 characters and 5,000 steps, which is about two passes over the 1.0 million training characters (the first 90% of the text). The loss is averaged over 200 batches of each split every 500 steps.
+### 9. Mini-GPT
+`src/mini_gpt.py` assembles the model from the blocks above, with every size taken from a `Config` object: token and position embeddings (64 dimensions, a context of 32 characters), 4 transformer blocks with 4 heads each, a final layer norm and a linear layer to the vocabulary of 65 characters. It has 209,729 parameters. Training uses AdamW (constant learning rate 1e-3), batches of 32 sequences of 32 characters and 5,000 steps, which is about 5.1 passes over the 1.0 million training characters (the first 90% of Tiny Shakespeare). The loss is averaged over 200 batches of each split every 500 steps and at the last step.
 
-| Step | Train loss | Validation loss |
+| Step | Train loss | Validation loss | Gap (validation minus train) |
+|---|---|---|---|
+| 0 | 4.4112 | 4.4023 | -0.009 |
+| 500 | 2.1562 | 2.1891 | 0.033 |
+| 1,000 | 1.9434 | 2.0173 | 0.074 |
+| 1,500 | 1.8278 | 1.9346 | 0.107 |
+| 2,000 | 1.7517 | 1.8991 | 0.147 |
+| 2,500 | 1.7055 | 1.8574 | 0.152 |
+| 3,000 | 1.6742 | 1.8383 | 0.164 |
+| 3,500 | 1.6446 | 1.8060 | 0.161 |
+| 4,000 | 1.6180 | 1.7812 | 0.163 |
+| 4,500 | 1.6017 | 1.7505 | 0.149 |
+| 4,999 | 1.5850 | 1.7483 | 0.163 |
+
+**Baselines.** A bigram model counted on the training text only (add-one smoothing) and scored on the same validation text gets 2.4819.
+
+| Model | Validation loss | Perplexity |
 |---|---|---|
-| 0 | 4.4113 | 4.4021 |
-| 500 | 2.1591 | 2.1917 |
-| 1000 | 1.9418 | 2.0131 |
-| 1500 | 1.8356 | 1.9397 |
-| 2,000 | 1.7503 | 1.9009 |
-| 2,500 | 1.7086 | 1.8597 |
-| 3,000 | 1.6725 | 1.8377 |
-| 3,500 | 1.6410 | 1.8031 |
-| 4,000 | 1.6163 | 1.7845 |
-| 4,500 | 1.6020 | 1.7594 |
+| Uniform guessing among 65 characters | 4.1744 | 65 |
+| Bigram (counts from the training text) | 2.4819 | 12.0 |
+| Mini-GPT, 5,000 steps | 1.7483 | 5.7 |
 
-- **The model starts near uniform guessing and learns quickly.** Guessing among 65 characters gives a loss of ln 65 = 4.17; the first step shows 4.65, and the validation loss falls to 1.95 by step 1,750. A loss of 1.95 is a perplexity of about 7: the model is about as unsure as a choice among seven equally likely characters, against 65 for guessing.
-- **A gap between train and validation loss is opening.** It grew from 0.007 at step 250 to 0.103 at step 1,750. Validation loss was still falling, so this is not yet overfitting in the sense of a rising validation loss, but the model is starting to fit the training text more than unseen text.
-- **The samples have the layout of a play and mostly invented words**, which is what a loss near 1.9 gives. Speaker names in capitals followed by a colon, line breaks and punctuation are learned; spelling is not yet:
+- **The Mini-GPT beats the bigram by 0.73 (29.6% lower).** A perplexity of 5.7 means the model is about as unsure as a choice among six equally likely characters, against 12 for the bigram and 65 for guessing.
+- **It starts close to uniform guessing.** The first loss is 4.41 against ln 65 = 4.17. The first version, which lacked a final layer norm, started at 4.66.
+- **Learning is slowing down.** Validation loss fell by 0.031 between steps 4,000 and 4,500 but by only 0.002 over the last 500 steps. The learning rate was constant; the character-name MLP gained most from decaying it.
+- **The train-validation gap rose to about 0.16 by step 3,000 and then stayed there.** Validation loss kept falling, so this is not overfitting in the sense of a rising validation loss, but the model fits the training text better than unseen text. Dropout is the next thing to test.
+- **Fixing the first version's bugs helped a little.** That version (2,000 steps, no final layer norm) had validation loss 2.0640 at step 1,000 and 1.9623 at step 1,500, against 2.0173 and 1.9346 now. The comparison is approximate, because the new runs average 200 batches per evaluation instead of 50. Two runs of the new code agree to within 0.009 at every step, which gives a sense of the run-to-run noise.
+- **Bugs fixed since the first run:** the final layer norm is applied, attention scores are scaled by the head size (16) instead of the embedding size (64), generation crops the context to `block_size` (it used `batch_size` and worked only because both were 32), and `estimate_loss` switches back to training mode after both splits are evaluated.
 
-```
-LUSTAMEd:
-What broness his stadio.
+**Sampling temperature.** The same model generates 500 characters at five temperatures (the logits are divided by the temperature before the softmax):
 
-PANGBELHOM:
-But my wis upolds abe cale you will sefule holl
-```
+| Temperature | What the text looks like | Excerpt |
+|---|---|---|
+| 0.3 | Real words, but it loops on the same phrases | `the courtain to the will to the partion to the courtain` |
+| 0.5 | Readable layout, mostly real words, some invented ones | `HENRY BOLINGBROKE: For our will armiss, no poor execution the norts.` |
+| 0.8 | More invented words, still a play's layout | `BRAPTA: No, this is as it To the crown, theat have and wicking hers` |
+| 1.0 | Frequent invented words and broken sentences | `Or 'tis not sun to both; for whice, How unsaliciver we worrorn.` |
+| 1.5 | Mostly gibberish, only the layout survives | `Barrumentor unymredio Thou gend which vhusants` |
 
-- **Issues found in review of this run, to be fixed before the next run:** the final layer norm was defined but never applied, attention scores were scaled by the embedding size (64) instead of the head size (16), and generation cropped the context to `batch_size` instead of `block_size` (it worked only because both are 32). The numbers above come from this first version, and no bigram baseline was computed yet.
+- **Low temperature trades variety for repetition, high temperature trades sense for invention.** The most readable text is around 0.5 to 0.8.
+- **The layout is learned at every temperature.** Speaker names in capitals followed by a colon, line breaks and punctuation appear even at 1.5. Real character names (`HENRY BOLINGBROKE`, `HASTINGS`) are reproduced because they occur many times in the training text; spelling and grammar are not learned at this size.
 
 ## Project structure
 ```
 micrograd/       value.py (autograd engine), mlp.py (Neuron, Layer, MLP), tests.py (7 tests)
 makemore/        bigram.py, mlp_chars.py, bpe.py, attention_head.py, transformer.py
-src/             data.py (loan-data splits), pytorch_loop.py, classifier.py, mini_gpt.py
-                 dropout_es.py
+src/             data.py (loan-data splits), pytorch_loop.py, classifier.py, dropout_es.py, mini_gpt.py
 reports/         figures/ (charts) and CSV result tables
 data/            datasets (not committed)
 README.md
@@ -297,14 +311,14 @@ Requires Python 3.11+.
    ```
    python micrograd/tests.py                 # all seven tests print "passed"
    python src/pytorch_loop.py                # toy problem, writes the loss comparison figure
-   python src/classifier.py          # loan-default MLP against logistic regression
-   python src/dropout_es.py      # trains four small models and runs the bootstrap
+   python src/classifier.py                  # loan-default MLP against logistic regression
+   python src/dropout_es.py                  # trains four small models and runs the bootstrap
    python makemore/bigram.py                 # counting and neural bigram
    python makemore/mlp_chars.py              # a few minutes on CPU
    python makemore/bpe.py                    # trains the tokenizer and compares it with tiktoken
    python makemore/attention_head.py         # attention head; silent when every assert passes
    python makemore/transformer.py            # transformer block and stack; silent when every assert passes
-   python src/mini_gpt.py               # trains the mini-GPT on data/input.txt and prints a sample
+   python src/mini_gpt.py                    # trains the mini-GPT on data/input.txt and prints a sample
    ```
 
 ## What I learned
@@ -319,7 +333,10 @@ Requires Python 3.11+.
 - **A test must be able to fail.** A causality test once passed vacuously because it changed `x` instead of its copy `x2`, so it compared the model with itself. A test should be shown to fail on deliberately broken code, for example with the mask removed.
 - **Attention is a weighted average with a mask.** Making the weights depend on the data (queries and keys) and blocking the future is all that separates it from simple averaging.
 - **Equal settings hide bugs.** `generate` cropped the context to `batch_size` instead of `block_size`, and it worked only because both were 32. A parameter count cannot see a layer that is defined but never called (the final layer norm), so tests should check behaviour: change a layer's weights and see whether the output changes.
-- **Read a loss in context.** A validation loss of 1.95 on 65 characters is a perplexity of about 7, against 65 for guessing; a number means little without a baseline.
+- **Read a loss in context.** A validation loss of 1.75 on 65 characters is a perplexity of about 5.7, against 12 for a bigram and 65 for guessing; a number means little without a baseline.
+- **Temperature trades repetition for invention.** Below 0.5 the Mini-GPT loops on the same phrases; above 1.0 it invents words and then gibberish. The readable range is narrow.
+- **Count passes over the data, not steps.** Batch size x block size x steps divided by the training characters: 5,000 steps of 32 x 32 characters is about 5 passes over a 1 MB text, not 2.
+- **Small fixes show up in the numbers.** Applying the final layer norm brought the first loss from 4.66 to 4.41 against an ideal 4.17, and validation loss was lower at every step the two runs share.
 
 ## Limitations
 - micrograd is scalar-only and slow, supports only `tanh`, `exp` and `**` as non-linearities, and uses plain gradient descent.
@@ -328,4 +345,4 @@ Requires Python 3.11+.
 - The threshold maximises F1 and ignores the real costs of a missed default against a false alarm.
 - The language models learn names only, with a 3-character context, so their losses do not transfer to other text. The MLP's initialisation was not tuned.
 - The tokenizer was trained on 166 KB of text, has a vocabulary of only 512, is written in plain Python (slow on large inputs) and has no regex pre-splitting, so it is not compatible with tiktoken's vocabulary.
-- The Mini-GPT is tiny (about 210,000 parameters, a 32-character context) and was trained for only 2,000 steps on one text, so its samples are mostly invented words. The first run had three bugs (see section 9) and no bigram baseline.
+- The Mini-GPT is tiny (about 210,000 parameters, a 32-character context) and was trained for 5,000 steps (about 5 passes) on one text with a constant learning rate, so its samples still contain many invented words. No dropout or longer-training comparison is reported yet, and the model is not covered by automated tests.

@@ -116,6 +116,8 @@ for prompt in prompts:
 baseline = {"model": MODEL_ID, "prompts": prompts, "greedy_answers": greedy_answers}
 
 output_path = ROOT / "reports" / "baseline_answers.json"
+output_path.parent.mkdir(parents=True, exist_ok=True)
+output_path.write_text(json.dumps(baseline, indent=2))
 
 answer1, _, _ = answer(prompts[0], do_sample=False)
 answer2, _, _ = answer(prompts[0], do_sample=False)
@@ -158,7 +160,7 @@ for name in targets:
 print(
     f"LoRA r={r} on {targets}",
     f"{lora_params:,} trainable parameters="
-    f"{100 * lora_params / n_params:.3f} of the model",
+    f"{100 * lora_params / n_params:.3f}% of the model",
 )
 
 assert 0 < lora_params < 0.02 * n_params

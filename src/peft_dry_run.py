@@ -1,5 +1,4 @@
 import random
-import time
 from pathlib import Path
 
 import torch
@@ -166,6 +165,7 @@ q0 = model.base_model.model.model.layers[0].self_attn.q_proj
 assert torch.equal(q0.base_layer.weight, base_before)
 assert torch.count_nonzero(q0.lora_B["default"].weight) > 0
 assert sum(losses[-5:]) / 5 < sum(losses[:5]) / 5
+assert labels[-1] == tokenizer.convert_tokens_to_ids("<|im_end|>")
 
 
 def answer(question):

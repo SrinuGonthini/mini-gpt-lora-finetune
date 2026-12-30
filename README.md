@@ -3,7 +3,7 @@
 Builds a small GPT language model from scratch in PyTorch, then fine-tunes an open pretrained model with LoRA on a custom question-answer dataset. The project is built bottom-up: a hand-written autograd engine, PyTorch training loops, a carefully evaluated tabular classifier, character-level language models, a byte-level BPE tokenizer, causal self-attention, the transformer block and a first Mini-GPT, with LoRA fine-tuning next.
 
 ## Status
-In progress (phase 3 of 4). The autograd engine, training loops, tabular classifier, bigram and MLP language models, BPE tokenizer, causal self-attention, the transformer block and a first Mini-GPT training run on Tiny Shakespeare are built and tested. The LoRA phase has started: an open model is loaded, baseline answers are recorded and the adapter size is estimated. The PEFT dry run is done; the custom instruction dataset and the fine-tune come next.
+In progress (phase 3 of 4). The autograd engine, training loops, tabular classifier, bigram and MLP language models, BPE tokenizer, causal self-attention, the transformer block and a first Mini-GPT training run on Tiny Shakespeare are built and tested. The LoRA phase has started: an open model is loaded, baseline answers are recorded and the adapter size is estimated. The PEFT dry run is done and the instruction dataset (300 machine learning examples) is built; the fine-tune and the base-against-adapter evaluation come next.
 
 ## Next steps
 Compare dropout, learning-rate decay and longer training for the Mini-GPT, train it on a custom text, then fine-tune an open model with LoRA on a 200-500 example question-answer dataset and evaluate it. Evaluate the tokenizer on held-out text and try a larger vocabulary.
@@ -21,8 +21,9 @@ Compare dropout, learning-rate decay and longer training for the Mini-GPT, train
 | Mini-GPT | 209,729 parameters, 5,000 steps (about 5 passes) on Tiny Shakespeare: validation loss 4.40 to 1.75, a perplexity of 5.7 against 12 for a bigram and 65 for guessing; train-validation gap about 0.16 |
 | Open model baseline | Qwen2.5-0.5B-Instruct (494,032,768 parameters, 2,355 times my Mini-GPT) answers general machine learning questions fluently but gets a learning-rate question backwards and invents a meaning for LoRA; a rank-8 adapter on `q_proj` and `v_proj` would train 540,672 parameters (0.109%) |
 | PEFT dry run | A rank-8 adapter with 540,672 trainable parameters (0.109%, 2.07 MB saved) trained for 100 steps on 12 examples: loss 2.39 to 0.007, base weights unchanged, and the wrong answer about LoRA replaced by the training answer word for word (memorisation, as expected for a dry run) |
+| Instruction dataset | 300 short question-and-answer pairs on machine learning in 10 topics: 270 for training, 30 for validation, 20 separate test questions, no leakage found by word overlap; examples average 59 tokens (maximum 74); 204 optimizer steps for 3 epochs at batch size 4 |
 | Evaluation habits | Splits before scaling, thresholds and early stopping chosen on validation data, test set used once, a baseline in every comparison |
-| Next | Custom instruction dataset, LoRA fine-tune, evaluation |
+| Next | LoRA fine-tune, base-against-adapter evaluation |
 
 ## Architecture
 ```mermaid
@@ -61,6 +62,7 @@ Python, PyTorch, NumPy, pandas, scikit-learn, matplotlib. Planned: Hugging Face 
 - [x] Mini-GPT trained from scratch (5,000 steps on Tiny Shakespeare; experiments and a custom text are next)
 - [x] Open model loaded, tokenizer compared, baseline answers and LoRA size estimate
 - [x] PEFT LoRA dry run on 12 question-and-answer pairs
+- [x] Instruction dataset (300 machine learning examples) with a validation split and a leakage check
 - [ ] LoRA fine-tune, evaluation, blog post and demo
 
 ## Datasets
@@ -68,6 +70,7 @@ Python, PyTorch, NumPy, pandas, scikit-learn, matplotlib. Planned: Hugging Face 
 - **Names** (bigram and MLP language models): the list of names from [karpathy/makemore](https://github.com/karpathy/makemore). Save it as `data/names.txt`.
 - **Tokenizer text**: an English text file saved as `data/text-tokenizer.txt`. The current text has 163,366 characters (169,965 bytes, about 166 KB).
 - **Tiny Shakespeare** (Mini-GPT): about 1.1 MB of Shakespeare's plays. Save it as `data/input.txt`.
+- **Machine learning Q&A** (LoRA fine-tune): 300 short question-and-answer pairs in 10 topics, saved as `data/qa_raw.jsonl`, plus 20 test questions in `data/test_questions.json`. <!-- TODO: state how the examples were written (by hand, or drafted with an assistant and checked by hand) -->
 
 The `data/` folder is not committed to Git.
 
@@ -364,12 +367,30 @@ The same question, "What does LoRA stand for?" (one of the 12 training questions
 - **This says nothing about generalisation.** The 12 examples were seen over 30 times and no validation set was used. The real fine-tune uses 200-500 varied examples, about 3 epochs, a validation set and test questions the model has never seen.
 - **The base model is consistently wrong about LoRA.** Section 10 gave "Low-Rate Amplification" and this run gives "Low-Rate Communication"; both come from confusing LoRA with the LoRa radio technology.
 
+### 12. Instruction dataset
+`src/build_dataset.py` validates, de-duplicates, checks and splits the data for the LoRA fine-tune. The examples are 300 short question-and-answer pairs about machine learning, in 10 topics of 30 examples each: data preparation, language model training, LoRA and PEFT, machine learning, model evaluation, neural networks, PyTorch, Python fundamentals, tokenization and transformers. Each becomes a chat example, `{"messages": [{"role": "user", ...}, {"role": "assistant", ...}]}`.
+
+| Statistic | Value |
+|---|---|
+| Raw examples | 300 |
+| Exact duplicate questions removed | 0 |
+| Training questions with word overlap of 0.8 or more with a test question | 0 (the 20 test questions are kept apart) |
+| Examples per topic | 30 |
+| Split (10% of each topic held out) | 270 training, 30 validation |
+| Average length | 6.85 words per question, 16.37 words per answer (shortest 11, longest 26) |
+| Chat-template length | mean 58.8 tokens, maximum 74, none above 256 |
+| Optimizer steps at batch size 4 | 68 per epoch (67.5 rounded up), 204 for 3 epochs; 34 per epoch and 102 for 3 epochs at batch size 8 |
+
+- **The answers are one-sentence definitions.** The base model writes paragraphs of 100 or more tokens, so a fine-tuned model should visibly shorten its answers, as well as learn the definitions.
+- **The first token-length check counted characters, not tokens.** `apply_chat_template(tokenize=False)` returns a string, so `len()` gave a mean of 622 and reported every example as longer than 256. Counting tokens with the tokenizer gives a mean of 59 and a maximum of 74.
+- **Validation questions come from the same topics as training**, so the validation loss measures new examples of known topics, not unseen topics. A check for near-copies between validation and training questions is still to be reported.
+
 ## Project structure
 ```
 micrograd/       value.py (autograd engine), mlp.py (Neuron, Layer, MLP), tests.py (7 tests)
 makemore/        bigram.py, mlp_chars.py, bpe.py, attention_head.py, transformer.py
 src/             data.py (loan-data splits), pytorch_loop.py, classifier.py, dropout_es.py, mini_gpt.py,
-                 open_model.py, peft_dry_run.py
+                 open_model.py, peft_dry_run.py, build_dataset.py
 reports/         figures/ (charts) and CSV result tables
 data/            datasets (not committed)
 README.md
@@ -396,7 +417,8 @@ Requires Python 3.11+.
    python makemore/transformer.py            # transformer block and stack; silent when every assert passes
    python src/mini_gpt.py                    # trains the mini-GPT on data/input.txt and prints a sample
    python src/open_model.py                  # loads Qwen2.5-0.5B-Instruct, saves baseline answers (needs transformers)
-   python src/peft_dry_run.py                # LoRA adapter on 12 examples, 30 steps (needs peft)
+   python src/peft_dry_run.py                # LoRA adapter on 12 examples, 100 steps (needs peft)
+   python src/build_dataset.py               # validates and splits data/qa_raw.jsonl into train and validation files
    ```
 
 ## What I learned
@@ -412,6 +434,8 @@ Requires Python 3.11+.
 - **Attention is a weighted average with a mask.** Making the weights depend on the data (queries and keys) and blocking the future is all that separates it from simple averaging.
 - **Equal settings hide bugs.** `generate` cropped the context to `batch_size` instead of `block_size`, and it worked only because both were 32. A parameter count cannot see a layer that is defined but never called (the final layer norm), so tests should check behaviour: change a layer's weights and see whether the output changes.
 - **Read a loss in context.** A validation loss of 1.75 on 65 characters is a perplexity of about 5.7, against 12 for a bigram and 65 for guessing; a number means little without a baseline.
+- **Steps are the number of batches times the epochs.** 270 examples at batch size 4 are 68 steps per epoch (rounded up), so 3 epochs are 204 steps; examples times epochs is not the step count.
+- **Check the unit of a length.** `len()` of a chat-template string counts characters; tokens need the tokenizer. A statistic that says 100% of examples are too long deserves a second look.
 - **A dry run proves the mechanics, not the learning.** After 30 steps on 12 examples the adapter changed how the model answered but not what it said; after 100 steps the loss was 0.007 and the model repeated a training answer word for word. That shows the pipeline works and the model can memorise, which says nothing about generalisation.
 - **Compare with and without the adapter in one session.** `disable_adapter()` gives a clean before-and-after on the same prompt, with no second model to load.
 - **Check what a test actually runs.** A determinism check used `prompt[0]`, which is the first character of a string, not the first prompt, so it tested the one-letter prompt "S".
@@ -428,6 +452,7 @@ Requires Python 3.11+.
 - The threshold maximises F1 and ignores the real costs of a missed default against a false alarm.
 - The language models learn names only, with a 3-character context, so their losses do not transfer to other text. The MLP's initialisation was not tuned.
 - The tokenizer was trained on 166 KB of text, has a vocabulary of only 512, is written in plain Python (slow on large inputs) and has no regex pre-splitting, so it is not compatible with tiktoken's vocabulary.
+- The instruction data is 300 short, definition-style answers on machine learning, so a fine-tuned model will mostly learn a concise answer style and a few definitions; the validation loss does not measure unseen topics.
 - The dry run used 12 examples and 100 steps and memorised them; it did not test reworded questions or unrelated questions, and the step time was not recorded.
 - The open-model baseline uses five prompts, greedy decoding and a 150-token limit, and no automatic scoring. The size estimate counts only the query and value projections.
 - The Mini-GPT is tiny (about 210,000 parameters, a 32-character context) and was trained for 5,000 steps (about 5 passes) on one text with a constant learning rate, so its samples still contain many invented words. No dropout or longer-training comparison is reported yet, and the model is not covered by automated tests.

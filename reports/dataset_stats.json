@@ -1,0 +1,33 @@
+{
+  "total": 300,
+  "train": {
+    "count": 270,
+    "topics": {
+      "Python fundamentals": 27,
+      "Tokenization": 27,
+      "LoRA and PEFT": 27,
+      "PyTorch": 27,
+      "Transformers": 27,
+      "Language model training": 27,
+      "Model evaluation": 27,
+      "Neural networks": 27,
+      "Machine learning": 27,
+      "Data preparation": 27
+    }
+  },
+  "val": {
+    "count": 30,
+    "topics": {
+      "PyTorch": 3,
+      "Data preparation": 3,
+      "LoRA and PEFT": 3,
+      "Python fundamentals": 3,
+      "Language model training": 3,
+      "Neural networks": 3,
+      "Tokenization": 3,
+      "Machine learning": 3,
+      "Transformers": 3,
+      "Model evaluation": 3
+    }
+  }
+}

@@ -1,0 +1,116 @@
+import json
+import math
+import time
+import re
+import torch
+from transformers import AutoTokenizer
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"
+MAX_LEN = 256
+tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
+
+
+def load_jsonl(path):
+    return [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+train = load_jsonl(ROOT / "data" / "train.jsonl")
+val = load_jsonl(ROOT / "data" / "val.jsonl")
+tests = json.loads((ROOT / "data" / "test_questions.json").read_text(encoding="utf-8"))
+
+q = lambda ex: ex["messages"][0]["content"]
+a = lambda ex: ex["messages"][1]["content"]
+
+
+def token_len(example):
+    text = tokenizer.apply_chat_template(
+        example["messages"], tokenize=False, add_generation_prompt=False
+    )
+    token_ids = tokenizer(text, add_special_tokens=False)["input_ids"]
+
+    return len(token_ids)
+
+
+lengths = [token_len(ex) for ex in train]
+assert 0 < max(lengths) <= 512
+
+words = lambda t: set(re.sub(r"[^a-z0-9 ]", "", t.lower()).split())
+jaccard = lambda x, y: len(words(x) & words(y)) / max(1, len(words(x) | words(y)))
+
+answer_count = {}
+
+for ex in train:
+    answer = a(ex)
+    answer_count[answer] = answer_count.get(answer, 0) + 1
+
+sorted_answers = sorted(answer_count.items(), key=lambda item: item[1], reverse=True)
+
+print(f"Distinct answers: {len(answer_count)}")
+
+for answer, count in sorted_answers[:5]:
+    print(f"Count: {count}")
+    print(f"Answer: {answer}")
+
+similar_pairs = []
+
+for val_ex in val:
+    val_question = q(val_ex)
+
+    best_score = 0
+    best_train_question = None
+
+    for train_ex in train:
+        train_question = q(train_ex)
+
+        score = jaccard(val_question, train_question)
+        if score > best_score:
+            best_score = score
+            best_train_question = train_question
+    similar_pairs.append((best_score, val_question, best_train_question))
+
+high_count = 0
+for pair in similar_pairs:
+    if pair[0] >= 0.6:
+        high_count += 1
+
+share = high_count / len(similar_pairs)
+
+top_five = sorted(similar_pairs, key=lambda pair: pair[0], reverse=True)[:5]
+
+for pair in top_five:
+    print(f"Similarity: {pair[0]:.2f}")
+    print(f"validation: {pair[1]}")
+    print(f"training: {pair[2]}")
+
+short_answers = []
+
+for ex in train:
+    ans = a(ex)
+    short_answers.append(ans)
+    if "{{" in ans or "[" in ans:
+        print(ans)
+
+unique_ans = set(short_answers)
+
+top_short_answers = sorted(unique_ans, key=lambda answer: len(answer.split()))[:10]
+
+for answer in top_short_answers:
+    print(f"words: {len(answer.split())}")
+    print(f"Answer: {answer}")
+
+count = 0
+
+for ex in train:
+    ans = a(ex)
+    if "http" in ans or "$" in ans or re.search(r"\b\d{10}\b", ans):
+        count += 1
+        print(ans)
+
+print(f"Answers with invented specifics: {count}")

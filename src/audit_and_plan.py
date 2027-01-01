@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"
 MAX_LEN = 256
 tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
+device = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 def load_jsonl(path):
@@ -114,3 +115,40 @@ for ex in train:
         print(ans)
 
 print(f"Answers with invented specifics: {count}")
+
+
+@dataclass
+class TrainConfig:
+    r: int = 8
+    lora_alpha: int = 16
+    lora_dropout: float = 0.05
+    lr: float = 2e-4
+    batch_size: int = 4
+    epochs: int = 3
+    max_len: int = 256
+    every_eval: int = 20
+    seed: int = 1337
+
+
+def plan(cfg, n_examples, seconds_per_step):
+    step_per_epoch = math.ceil(n_examples / cfg.batch_size)
+    total_steps = step_per_epoch * cfg.epochs
+    examples_seen = n_examples * cfg.epochs
+    estimated_mins = total_steps * seconds_per_step / 60
+    return {
+        "step_per_epoch": step_per_epoch,
+        "total_steps": total_steps,
+        "examples_seen": examples_seen,
+        "estimated_mins": estimated_mins,
+    }
+
+
+cfg = TrainConfig()
+print(plan(cfg, len(train), seconds_per_step=10.0))
+
+if device == "cuda":
+    print(
+        torch.cuda.get_device_name(0),
+        f"{torch.cuda.get_device_properties(0).total_memory / 2**30:.1f} GB",
+    )
+

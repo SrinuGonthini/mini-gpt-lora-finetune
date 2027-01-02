@@ -1,9 +1,11 @@
 import json
 import math
 import time
+import random
 import re
 import torch
-from transformers import AutoTokenizer
+from transformers import AutoTokenizer, AutoModelForCausalLM
+from peft import LoraConfig, get_peft_model
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"
 MAX_LEN = 256
 tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
+model = AutoModelForCausalLM.from_pretrained(MODEL_ID, dtype=torch.float32)
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -152,3 +155,76 @@ if device == "cuda":
         f"{torch.cuda.get_device_properties(0).total_memory / 2**30:.1f} GB",
     )
 
+config = LoraConfig(
+    r=8,
+    lora_alpha=16,
+    lora_dropout=0.05,
+    target_modules=["q_proj", "v_proj"],
+    task_type="CAUSAL_LM",
+)
+
+model = get_peft_model(model, config)
+model.to(device)
+print(model.print_trainable_parameters())
+
+
+def build_example(question, answer_text):
+    prompt = tokenizer.apply_chat_template(
+        [{"role": "user", "content": question}],
+        tokenize=False,
+        add_generation_prompt=True,
+    )
+    prompt_ids = tokenizer(prompt, add_special_tokens=False)["input_ids"]
+    answer_ids = tokenizer(answer_text + "<|im_end|>", add_special_tokens=False)[
+        "input_ids"
+    ]
+    input_ids = prompt_ids + answer_ids
+    labels = [-100] * len(prompt_ids) + answer_ids
+
+    input_ids = input_ids[:MAX_LEN]
+    labels = labels[:MAX_LEN]
+
+    return input_ids, labels
+
+
+def collate(batch):
+    max_len = max(len(input_ids) for input_ids, labels in batch)
+
+    pad_inputs = []
+    pad_labels = []
+    attention_mask = []
+    for input_ids, labels in batch:
+        pad_len = max_len - len(input_ids)
+        pad_inputs.append(input_ids + [tokenizer.pad_token_id] * pad_len)
+        pad_labels.append(labels + [-100] * pad_len)
+        attention_mask.append([1] * len(input_ids) + [0] * pad_len)
+
+    return {
+        "input_ids": torch.tensor(pad_inputs, dtype=torch.long),
+        "attention_mask": torch.tensor(attention_mask, dtype=torch.long),
+        "labels": torch.tensor(pad_labels, dtype=torch.long),
+    }
+
+
+start = time.perf_counter()
+params = (p for p in model.parameters() if p.requires_grad)
+optimizer = torch.optim.AdamW(params, lr=cfg.lr)
+losses = []
+for step in range(5):
+    batch_example = random.sample(train, cfg.batch_size)
+    batch_data = [build_example(q(ex), a(ex)) for ex in batch_example]
+    batch = collate(batch_data)
+    batch = {k: v.to(device) for k, v in batch.items()}
+    optimizer.zero_grad()
+    loss = model(**batch).loss
+    loss.backward()
+    optimizer.step()
+    losses.append(loss.item())
+    print(f"step: {step + 1} loss: {loss.item():.4f}")
+if device == "cuda":
+    torch.cuda.synchronize()
+end = time.perf_counter()
+
+seconds_per_step = (end - start) / 5
+print(f"Seconds_per_step: {seconds_per_step:.2f}")
+print(plan(cfg, len(train), seconds_per_step))
